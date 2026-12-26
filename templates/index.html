@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>内网共享打印</title>
+  <title>内网共享打印 / 扫描</title>
   <style>
     :root { --brand:#2563eb; --bg:#f4f6fb; --card:#fff; --ok:#16a34a; --err:#dc2626; }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -15,6 +15,16 @@
     .wrap { max-width:1100px; margin:0 auto; }
     h1 { font-size:20px; margin:8px 0 4px; display:flex; align-items:center; gap:8px; }
     .sub { color:#6b7280; font-size:13px; margin-bottom:16px; }
+
+    /* 标签页 */
+    .tabs { display:flex; gap:8px; margin-bottom:14px; }
+    .tab {
+      flex:0 0 auto; width:auto; padding:10px 20px; border:1px solid #d1d5db; background:#fff;
+      border-radius:10px; font-size:15px; font-weight:700; cursor:pointer; color:#374151;
+    }
+    .tab.active { background:var(--brand); border-color:var(--brand); color:#fff; }
+    .page { display:none; }
+    .page.active { display:block; }
 
     /* 左右两栏布局, 窄屏自动堆叠 */
     .layout { display:flex; gap:16px; align-items:flex-start; }
@@ -35,6 +45,28 @@
     .drop.drag { border-color:var(--brand); background:#eef2ff; color:var(--brand); }
     .drop b { color:var(--brand); }
     .file-name { margin-top:10px; font-size:14px; color:#111827; word-break:break-all; }
+
+    /* 已选文件列表 (可逐个移除) */
+    .file-list { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+    .file-item { display:flex; align-items:center; gap:10px; padding:6px 8px;
+      border:1px solid #e5e7eb; border-radius:10px; background:#fff; }
+    .file-item .thumb { flex:0 0 38px; width:38px; height:38px; border-radius:8px;
+      overflow:hidden; background:#f3f4f6; display:flex; align-items:center;
+      justify-content:center; font-size:10px; font-weight:700; color:#6b7280; }
+    .file-item .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+    .file-item .meta { flex:1 1 auto; min-width:0; }
+    .file-item .nm { font-size:13px; color:#111827; white-space:nowrap;
+      overflow:hidden; text-overflow:ellipsis; }
+    .file-item .sz { font-size:11px; color:#9ca3af; margin-top:2px; }
+    .file-item .del { flex:0 0 30px; width:30px; height:30px; margin:0; padding:0;
+      border:0; border-radius:8px; background:#fee2e2; color:var(--err);
+      font-size:17px; line-height:1; cursor:pointer; }
+    .file-item .del:hover { background:#fecaca; }
+    .file-tools { display:flex; align-items:center; justify-content:space-between;
+      gap:8px; margin-top:8px; font-size:12px; color:#6b7280; }
+    .file-tools button { width:auto; margin:0; padding:6px 12px; font-size:12px;
+      border-radius:8px; background:#eef2ff; color:var(--brand); }
+    .file-tools button:hover { background:#e0e7ff; }
     select, input[type=number], input[type=text] {
       width:100%; padding:11px 12px; border:1px solid #d1d5db; border-radius:10px;
       font-size:15px; background:#fff; appearance:none;
@@ -49,6 +81,7 @@
       color:#fff; font-size:16px; font-weight:700; cursor:pointer; margin-top:4px;
     }
     button:disabled { opacity:.5; cursor:not-allowed; }
+    button.btn-secondary { background:#eef2ff; color:var(--brand); }
     .status { margin-top:14px; padding:12px 14px; border-radius:10px; font-size:14px;
       display:none; white-space:pre-wrap; }
     .status.ok { display:block; background:#ecfdf5; color:var(--ok); }
@@ -75,13 +108,74 @@
     }
     .pv-msg { margin:auto; padding:24px 16px; text-align:center; color:#6b7280; font-size:14px; }
     .pv-link { display:block; padding:8px 12px; font-size:13px; color:var(--brand); }
+
+    /* 图片排版 */
+    .img-opts { display:none; border:1px dashed #c7d2fe; background:#f8faff;
+      border-radius:12px; padding:12px; margin-top:4px; }
+    .img-opts.show { display:block; }
+    .img-opts-title { font-size:13px; font-weight:700; color:#374151; margin-bottom:10px; }
+    .img-opts .row { gap:10px; }
+    .img-opts .row + .row { margin-top:10px; }
+    .img-opts label { font-size:12px; margin-bottom:5px; }
+    .img-opts select, .img-opts input[type=number] { padding:9px 10px; font-size:14px; }
+    .img-opts .chk { font-size:13px; margin-top:10px; }
+    .img-opts .chk input { width:16px; height:16px; }
+
+    /* 扫描结果 */
+    .scan-pages {
+      display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
+      gap:12px; margin-top:6px;
+    }
+    .scan-item { border:1px solid #e5e7eb; border-radius:10px; overflow:hidden;
+      background:#fff; }
+    .scan-item img { width:100%; height:150px; object-fit:contain; background:#f9fafb;
+      display:block; }
+    .scan-item .meta { display:flex; justify-content:space-between; align-items:center;
+      padding:6px 8px; font-size:12px; color:#6b7280; }
+    .scan-item .del { width:auto; border:0; background:#fee2e2; color:var(--err); border-radius:6px;
+      cursor:pointer; padding:2px 8px; font-size:12px; }
+    .scan-actions { margin-top:16px; display:flex; flex-direction:column; gap:10px; }
+
+    /* lightbox */
+    .lb { position:fixed; inset:0; z-index:60; display:none; flex-direction:column;
+      align-items:center; justify-content:center; background:rgba(15,23,42,.9); }
+    .lb.open { display:flex; }
+    .lb-bar { position:absolute; top:0; left:0; right:0; z-index:2; display:flex;
+      align-items:center; gap:8px; padding:10px 14px; color:#fff; font-size:14px;
+      background:linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,0)); }
+    .lb-bar .spacer { flex:1; }
+    .lb-btn { width:auto; margin:0; padding:8px 14px; border:0; border-radius:8px;
+      background:rgba(255,255,255,.16); color:#fff; font-size:14px; font-weight:600;
+      cursor:pointer; }
+    .lb-btn:hover { background:rgba(255,255,255,.32); }
+    .lb-stage { flex:1 1 auto; width:100%; overflow:auto; display:flex;
+      padding:58px 12px 16px; }
+    .lb-img { margin:auto; max-width:100%; max-height:100%; object-fit:contain;
+      background:#fff; border-radius:6px; cursor:zoom-in;
+      -webkit-user-select:none; user-select:none; }
+    .lb-img.zoomed { max-width:none; max-height:none; cursor:zoom-out; }
+    .lb-nav { position:absolute; top:50%; transform:translateY(-50%); z-index:2;
+      width:46px; height:46px; margin:0; padding:0; border:0; border-radius:50%;
+      background:rgba(0,0,0,.45); color:#fff; font-size:24px; line-height:1;
+      display:flex; align-items:center; justify-content:center; cursor:pointer; }
+    .lb-nav:hover { background:rgba(0,0,0,.7); }
+    .lb-nav:disabled { opacity:.25; cursor:default; }
+    .lb-prev { left:12px; }
+    .lb-next { right:12px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>🖨️ 内网共享打印</h1>
+    <h1>🖨️ 内网共享打印 / 扫描</h1>
     <div class="sub">无需安装驱动 · 支持安卓 / iOS / Mac / Windows · 本机 IP {{ host_ip }}</div>
 
+    <div class="tabs">
+      <button type="button" class="tab active" id="tabPrint">🖨️ 打印</button>
+      <button type="button" class="tab" id="tabScan">📷 扫描</button>
+    </div>
+
+    <!-- ============ 打印页 ============ -->
+    <div class="page active" id="pagePrint">
     <form id="form">
       <div class="layout">
         <!-- 左栏: 文件 + 大预览 -->
@@ -90,10 +184,15 @@
             <label>① 选择文件</label>
             <div class="drop" id="drop">
               点击选择 或 拖拽文件到此　<b>选择要打印的文件</b>
-              <div class="file-name" id="fileName"></div>
+              <div class="file-name" id="fileName">尚未选择文件</div>
             </div>
-            <input type="file" id="file" name="file" hidden>
-            <div class="tips">支持: {{ allowed | join(' / ') }}（单文件 ≤ 100MB）</div>
+            <input type="file" id="file" name="file" multiple hidden>
+            <div class="file-list" id="fileList"></div>
+            <div class="file-tools" id="fileTools" style="display:none">
+              <span id="fileTotal"></span>
+              <button type="button" id="btnClearFiles">清空全部</button>
+            </div>
+            <div class="tips">支持: {{ allowed | join(' / ') }}（单次 ≤ 500MB）<br>图片可多选，自动按页面排版拼版打印；多选后点每项右侧 <b>×</b> 可单独移除<br>Office 文档（docx / xlsx / pptx）可在线预览；旧版 doc / xls / ppt 建议另存为新版</div>
 
             <div class="pv-head">
               <span>👁️ 打印预览</span>
@@ -152,6 +251,62 @@
                 <div class="hint">与上方「缩放」联动:选「自定义%」可输入任意比例;「适应/缩小」时此项忽略</div>
               </div>
 
+              <div class="img-opts" id="imgLayout">
+                <div class="img-opts-title">🖼️ 图片排版 <span class="hint">仅对图片生效</span></div>
+                <div class="row">
+                  <div>
+                    <label>页面方向</label>
+                    <select name="orientation" id="img_orientation">
+                      <option value="portrait" selected>纵向</option>
+                      <option value="landscape">横向</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label>排版方式</label>
+                    <select name="img_mode" id="img_mode">
+                      <option value="fit" selected>适应整页（留白居中）</option>
+                      <option value="fill">铺满整页（裁切）</option>
+                      <option value="actual">实际大小（100%）</option>
+                      <option value="grid">多张拼版</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="row" id="imgGridRow" style="display:none">
+                  <div>
+                    <label>每页张数</label>
+                    <select name="img_per_page" id="img_per_page">
+                      <option value="1">1 张</option>
+                      <option value="2">2 张（1×2）</option>
+                      <option value="4">4 张（2×2）</option>
+                      <option value="6">6 张（2×3）</option>
+                      <option value="9">9 张（3×3）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label>图片间距（mm）</label>
+                    <input type="number" name="img_gap" id="img_gap" value="4" min="0" max="50" step="1">
+                  </div>
+                </div>
+                <div class="row">
+                  <div>
+                    <label>页边距（mm）</label>
+                    <input type="number" name="img_margin" id="img_margin" value="0" min="0" max="50" step="1">
+                  </div>
+                  <div>
+                    <label>对齐</label>
+                    <select name="img_align" id="img_align">
+                      <option value="center" selected>居中</option>
+                      <option value="top-left">左上</option>
+                      <option value="top-right">右上</option>
+                      <option value="bottom-left">左下</option>
+                      <option value="bottom-right">右下</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="chk"><input type="checkbox" name="img_rotate_landscape" id="img_rotate_landscape"> 横向图片旋转 90°（竖版纸张更省空间，默认关闭）</label>
+                <div class="hint">图片由服务端排成整页 PDF，预览与实际打印一致；多张图片按文件名顺序自动分页。</div>
+              </div>
+
               <div class="row">
                 <div>
                   <label>份数</label>
@@ -170,7 +325,7 @@
               <div>
                 <label>页面范围</label>
                 <input type="text" name="pages" id="pages" placeholder="留空=全部，如 1-5,8">
-                <div class="hint">仅对 PDF 生效；格式如 1-5,8（页码、逗号、连字符）</div>
+                <div class="hint">对 PDF 与图片排版生效；格式如 1-5,8（页码、逗号、连字符）</div>
               </div>
 
               <div>
@@ -190,9 +345,149 @@
         </div>
       </div>
     </form>
+    </div>
+
+    <!-- ============ 扫描页 ============ -->
+    <div class="page" id="pageScan">
+      <div class="card">
+        <label>① 扫描设置</label>
+        {% if scanners %}
+        <div class="opts">
+          <div>
+            <label>扫描仪</label>
+            <select id="scanScanner">
+              {% for s in scanners %}
+              <option value="{{ s.id }}">{{ s.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="row">
+            <div>
+              <label>分辨率</label>
+              <select id="scanDpi">
+                <option value="150">150 dpi（快）</option>
+                <option value="200">200 dpi</option>
+                <option value="300" selected>300 dpi（推荐）</option>
+                <option value="600">600 dpi（清晰）</option>
+                <option value="1200">1200 dpi（最慢）</option>
+              </select>
+            </div>
+            <div>
+              <label>色彩</label>
+              <select id="scanMode">
+                <option value="color">彩色</option>
+                <option value="gray" selected>灰度</option>
+                <option value="text">黑白（文本）</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label>输出格式</label>
+              <select id="scanFormat">
+                <option value="png" selected>PNG</option>
+                <option value="jpg">JPG</option>
+              </select>
+            </div>
+            <div>
+              <label>&nbsp;</label>
+              <button type="button" id="scanBtn">开始扫描</button>
+            </div>
+          </div>
+          <div class="hint">DCP-1608 为平板扫描（无自动进纸器）:每次扫一页, 可连续扫多页后合并为一个 PDF。</div>
+          <div class="export-box">
+            <label class="chk"><input type="checkbox" id="scanExportEnabled"> 扫描完成后自动导出到指定目录</label>
+            <div class="row" style="margin-top:10px">
+              <div>
+                <input type="text" id="scanExportPath" placeholder="如 D:\scans 或 \\192.168.1.10\share\scans">
+                <div class="hint">默认不启用；启用后每次扫描完成会自动复制一份到该目录。支持本机绝对路径和局域网共享目录（\\服务器\共享名\子目录）。主机名无法解析时可改用 IP，如 \\192.168.1.10\NasShare\扫描\scan。</div>
+              </div>
+              <div style="flex:0 0 130px;display:flex;flex-direction:column;gap:8px">
+                <button type="button" class="btn-secondary" id="scanExportSave">保存导出设置</button>
+                <button type="button" class="btn-secondary" id="scanExportTest">测试连接</button>
+              </div>
+            </div>
+            <div class="row" id="scanExportCred" style="margin-top:10px;display:none">
+              <div>
+                <label>NAS 用户名（可选）</label>
+                <input type="text" id="scanExportUser" placeholder="如 TRUENAS\user 或 user@domain">
+              </div>
+              <div>
+                <label>NAS 密码（可选）</label>
+                <input type="password" id="scanExportPass" placeholder="留空表示不修改">
+              </div>
+            </div>
+            <div class="hint" id="scanExportCredHint" style="display:none">访问局域网共享目录时，如果当前 Windows 账户无权限，请填写 NAS 用户名/密码（用户名可写成 TRUENAS\user 或 user@domain）。密码只保存在本机 Windows 凭据管理器，不写入配置文件。</div>
+            <div class="status" id="scanExportStatus"></div>
+          </div>
+        </div>
+        {% else %}
+        <div class="empty">
+          ⚠️ 未检测到 WIA 扫描仪。请确认：<br>
+          ① 扫描仪已用 USB 直连运行本服务的这台电脑（WIA 无法跨网络调用）；<br>
+          ② 已安装含扫描组件的兄弟官方完整驱动；<br>
+          ③ 在「开始」运行 <b>wiaacmgr</b>（扫描仪向导）能识别并扫描。
+        </div>
+        {% endif %}
+        <div class="status" id="scanStatus"></div>
+      </div>
+
+      {% if scanners %}
+      <div class="card">
+        <div class="pv-head">
+          <span>② 扫描结果（<span id="scanCount">0</span> 页）</span>
+          <span class="pv-empty" id="scanHint">点击「开始扫描」逐页扫描</span>
+        </div>
+        <div class="scan-pages" id="scanPages"></div>
+        <div class="scan-actions" id="scanActions" style="display:none">
+          <div class="row">
+            <div><button type="button" class="btn-secondary" id="dlPdf">合并为 PDF 下载</button></div>
+            <div><button type="button" class="btn-secondary" id="dlZip">打包下载全部（ZIP）</button></div>
+          </div>
+          <button type="button" class="btn-secondary" id="dlImages">逐页下载图片</button>
+          <div class="hint">点击缩略图可放大查看；浏览器可能拦截「逐页下载」的多文件下载，推荐用「打包下载全部」一次取全。</div>
+          {% if printers %}
+          <button type="button" class="btn-secondary" id="scanPrint">🖨️ 扫描件直接打印</button>
+          <div class="hint">按上方「打印」页里的打印机、纸张与份数设置打印。</div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="lb" id="lb">
+    <div class="lb-bar">
+      <span id="lbTitle">第 1 页</span>
+      <span class="spacer"></span>
+      <button type="button" class="lb-btn" id="lbZoom">放大</button>
+      <button type="button" class="lb-btn" id="lbClose">✕ 关闭</button>
+    </div>
+    <button type="button" class="lb-nav lb-prev" id="lbPrev" aria-label="上一页">‹</button>
+    <button type="button" class="lb-nav lb-next" id="lbNext" aria-label="下一页">›</button>
+    <div class="lb-stage" id="lbStage">
+      <img class="lb-img" id="lbImg" alt="扫描页">
+    </div>
   </div>
 
   <script>
+    // ---------- 标签页切换 ----------
+    const tabPrint = document.getElementById('tabPrint');
+    const tabScan = document.getElementById('tabScan');
+    const pagePrint = document.getElementById('pagePrint');
+    const pageScan = document.getElementById('pageScan');
+    function switchTab(which) {
+      const isPrint = which === 'print';
+      tabPrint.classList.toggle('active', isPrint);
+      tabScan.classList.toggle('active', !isPrint);
+      pagePrint.classList.toggle('active', isPrint);
+      pageScan.classList.toggle('active', !isPrint);
+      if (!isPrint) refreshScanners();
+    }
+    tabPrint.addEventListener('click', () => switchTab('print'));
+    tabScan.addEventListener('click', () => switchTab('scan'));
+
+    // ---------- 打印页 ----------
     const fileInput = document.getElementById('file');
     const drop = document.getElementById('drop');
     const fileName = document.getElementById('fileName');
@@ -203,11 +498,133 @@
     const pvEmpty = document.getElementById('pvEmpty');
 
     drop.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', () => onFile());
-    function showName() {
-      fileName.textContent = fileInput.files.length ? '已选择: ' + fileInput.files[0].name : '';
+    fileInput.addEventListener('change', () => {
+      const list = Array.from(fileInput.files || []);
+      fileInput.value = '';                        // 允许重复选择同一文件
+      if (list.length) addFiles(list);
+      else { syncInputFiles(); showName(); }       // 取消选择: 恢复已选集合
+    });
+
+    const IMG_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tif', 'tiff'];
+    const imgLayout = document.getElementById('imgLayout');
+    const imgMode = document.getElementById('img_mode');
+    const imgGridRow = document.getElementById('imgGridRow');
+
+    const fileList = document.getElementById('fileList');
+    const fileTools = document.getElementById('fileTools');
+    const fileTotal = document.getElementById('fileTotal');
+    const btnClearFiles = document.getElementById('btnClearFiles');
+
+    let picked = [];        // 当前已选文件 (可增删; 上传与预览都以此为准)
+    let thumbUrls = [];     // 缩略图 objectURL, 重绘前统一释放
+
+    function pickFiles() { return picked.slice(); }
+    function allImages() {
+      return picked.length > 0 && picked.every(f =>
+        IMG_EXTS.includes((f.name.split('.').pop() || '').toLowerCase()));
     }
-    function onFile() { showName(); renderPreview(); }
+    function fmtSize(n) {
+      if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+      if (n >= 1024) return Math.round(n / 1024) + ' KB';
+      return n + ' B';
+    }
+    function showName() {
+      if (!picked.length) { fileName.textContent = '尚未选择文件'; return; }
+      if (picked.length === 1) { fileName.textContent = '已选择: ' + picked[0].name; return; }
+      fileName.textContent = '已选择 ' + picked.length + ' 个文件 · 点每项右侧 × 可单独移除';
+    }
+    function syncImgLayout() {
+      if (!imgLayout) return;
+      imgLayout.classList.toggle('show', allImages());
+      if (imgGridRow) imgGridRow.style.display = (imgMode && imgMode.value === 'grid') ? 'flex' : 'none';
+    }
+    function syncInputFiles() {   // 让 <input> 的 files 与列表保持一致
+      try {
+        const dt = new DataTransfer();
+        picked.forEach(f => dt.items.add(f));
+        fileInput.files = dt.files;
+      } catch (e) { /* 老浏览器无 DataTransfer: 上传时由 buildFormData 补齐 */ }
+    }
+    function renderFileList() {
+      thumbUrls.forEach(u => URL.revokeObjectURL(u));
+      thumbUrls = [];
+      fileList.innerHTML = '';
+      picked.forEach((f, i) => {
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        const row = document.createElement('div');
+        row.className = 'file-item';
+        const thumb = document.createElement('div');
+        thumb.className = 'thumb';
+        if (IMG_EXTS.includes(ext)) {
+          const u = URL.createObjectURL(f);
+          thumbUrls.push(u);
+          const im = document.createElement('img');
+          im.src = u; im.alt = '';
+          thumb.appendChild(im);
+        } else {
+          thumb.textContent = (ext || '?').toUpperCase().slice(0, 4);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const nm = document.createElement('div');
+        nm.className = 'nm'; nm.textContent = f.name; nm.title = f.name;
+        const sz = document.createElement('div');
+        sz.className = 'sz';
+        sz.textContent = '#' + (i + 1) + ' · ' + fmtSize(f.size);
+        meta.append(nm, sz);
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'del'; del.textContent = '×';
+        del.title = '移除 ' + f.name;
+        del.addEventListener('click', ev => {
+          ev.preventDefault(); ev.stopPropagation();
+          setPicked(picked.filter((_, k) => k !== i));
+        });
+        row.append(thumb, meta, del);
+        fileList.appendChild(row);
+      });
+      const total = picked.reduce((s, f) => s + f.size, 0);
+      fileTools.style.display = picked.length ? 'flex' : 'none';
+      fileTotal.textContent = picked.length
+        ? '共 ' + picked.length + ' 个文件 · ' + fmtSize(total) : '';
+      const over = total > 500 * 1024 * 1024;
+      fileTotal.style.color = over ? 'var(--err)' : '';
+      if (over) fileTotal.textContent += '（超过 500MB 上限）';
+    }
+    function setPicked(next) {
+      picked = next;
+      syncInputFiles();
+      renderFileList();
+      showName(); syncImgLayout(); renderPreview();
+    }
+    function addFiles(list) {
+      const key = f => f.name + '|' + f.size + '|' + f.lastModified;
+      const have = new Set(picked.map(key));
+      const next = picked.slice();
+      Array.from(list || []).forEach(f => {
+        const k = key(f);
+        if (have.has(k)) return;
+        have.add(k); next.push(f);
+      });
+      if (next.length !== picked.length) setPicked(next);
+      else showName();
+      return next.length - picked.length;
+    }
+    function onFile() { showName(); syncImgLayout(); renderPreview(); }
+
+    if (imgMode) {
+      imgMode.addEventListener('change', () => {
+        const per = document.getElementById('img_per_page');
+        if (imgMode.value === 'grid' && per && per.value === '1') per.value = '4';
+        syncImgLayout(); schedulePreview();
+      });
+    }
+    ['img_orientation', 'img_per_page', 'img_margin', 'img_gap', 'img_align', 'img_rotate_landscape']
+      .forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', schedulePreview);
+        el.addEventListener('input', schedulePreview);
+      });
 
     const scaleMode = document.getElementById('scale_mode');
     const scalePct = document.getElementById('scale_percent');
@@ -232,6 +649,8 @@
     // 收集当前表单设置 (预览与打印共用); 把缩放归一为 scale_mode + scale_percent
     function buildFormData() {
       const data = new FormData(form);
+      data.delete('file');                       // 文件以页面列表为准
+      picked.forEach(f => data.append('file', f, f.name));
       const cb = id => document.getElementById(id).checked ? 'true' : 'false';
       data.set('duplex', cb('duplex'));
       data.set('auto_rotate', cb('auto_rotate'));
@@ -244,6 +663,15 @@
       if (!(pct >= 10 && pct <= 400)) pct = 100;
       data.set('scale_mode', smode);
       data.set('scale_percent', String(pct));
+      const gv = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+      data.set('orientation', gv('img_orientation'));
+      data.set('img_mode', gv('img_mode'));
+      data.set('img_per_page', gv('img_per_page'));
+      data.set('img_margin', gv('img_margin'));
+      data.set('img_gap', gv('img_gap'));
+      data.set('img_align', gv('img_align'));
+      data.set('img_rotate_landscape',
+        (document.getElementById('img_rotate_landscape') || {}).checked ? 'true' : 'false');
       return data;
     }
     function applyMono() {
@@ -279,22 +707,70 @@
         img.style.transform = t.trim();
       };
     }
+    // 请求服务端排版预览; 带超时, 避免大图 / 服务端异常时一直停在「生成中」
+    async function fetchPreview(body, ms) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ms || 30000);
+      try {
+        return await fetch('/api/preview', { method: 'POST', body, signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    // 服务端排版失败时回退原图预览, 并明确说明原因 (不再卡在「生成中」)
+    function fallbackImgPreview(file, total, reason) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const viewable = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(ext);
+      const why = reason ? '：' + reason : '';
+      const tip = document.createElement('div');
+      tip.className = 'pv-msg';
+      tip.style.cssText = 'margin:0 0 8px;padding:10px 12px;text-align:left;color:#b45309;'
+        + 'background:#fffbeb;border-radius:8px;font-size:13px;';
+      tip.textContent = '⚠️ 排版预览未生成' + why
+        + (viewable ? '，已改为原图预览；' : '，该格式浏览器无法显示；')
+        + '打印时仍按当前排版设置处理。';
+      pvBox.appendChild(tip);
+      if (!viewable) {
+        pvEmpty.textContent = '该格式无法预览，可直接打印';
+        const msg = document.createElement('div');
+        msg.className = 'pv-msg';
+        msg.textContent = '浏览器无法显示 .' + ext.toUpperCase()
+          + ' 图片，可直接点击「开始打印」，服务端会按当前排版设置正常输出。';
+        pvBox.appendChild(msg);
+        return;
+      }
+      previewUrl = URL.createObjectURL(file);
+      const img = document.createElement('img');
+      img.className = 'pv-img'; img.alt = '图片预览'; img.src = previewUrl;
+      img.onerror = () => {
+        img.remove();
+        pvEmpty.textContent = '图片无法显示，可直接打印';
+        tip.textContent = '⚠️ 排版预览未生成' + why
+          + '；该图片也无法在浏览器中显示，可直接点击「开始打印」。';
+      };
+      applyImgTransform(img);
+      pvBox.appendChild(img);
+      pvEmpty.textContent = total > 1
+        ? total + ' 张图片 · 原图预览（打印时按排版输出）'
+        : file.name + ' · 原图预览';
+    }
     async function renderPreview() {
       clearPreview();
-      if (!fileInput.files.length) { pvEmpty.textContent = '尚未选择文件'; return; }
-      const file = fileInput.files[0];
-      pvEmpty.textContent = file.name;
+      if (!picked.length) { pvEmpty.textContent = '尚未选择文件'; return; }
+      const files = pickFiles();
+      const file = files[0];
+      pvEmpty.textContent = files.length > 1 ? files.length + ' 个文件' : file.name;
       const ext = (file.name.split('.').pop() || '').toLowerCase();
-      const imgExts = ['png','jpg','jpeg','gif','bmp','tif','tiff'];
       const txtExts = ['txt','csv','html','htm'];
+      const officeExts = ['doc','docx','xls','xlsx','ppt','pptx'];
       const isPdf = ext === 'pdf' || file.type === 'application/pdf';
-      const isImg = file.type.startsWith('image/') || imgExts.includes(ext);
+      const isImg = allImages();
 
       if (isPdf) {
         const seq = ++previewSeq;
         pvEmpty.textContent = file.name + ' · 生成预览中…';
         try {
-          const r = await fetch('/api/preview', { method: 'POST', body: buildFormData() });
+          const r = await fetchPreview(buildFormData(), 30000);
           if (seq !== previewSeq) return;            // 已有更新的请求, 丢弃
           const ct = r.headers.get('content-type') || '';
           if (r.ok && ct.includes('application/pdf')) {
@@ -310,11 +786,65 @@
         pvEmpty.textContent = file.name;
         showFrame(previewUrl);
       } else if (isImg) {
-        previewUrl = URL.createObjectURL(file);
-        const img = document.createElement('img');
-        img.className = 'pv-img'; img.alt = '图片预览'; img.src = previewUrl;
-        applyImgTransform(img);
-        pvBox.appendChild(img);
+        const seq = ++previewSeq;
+        const total = files.length;
+        const label = total > 1 ? total + ' 张图片' : file.name;
+        pvEmpty.textContent = label + ' · 生成排版预览中…';
+        let why = '';
+        try {
+          const r = await fetchPreview(buildFormData(), 30000);
+          if (seq !== previewSeq) return;
+          const ct = r.headers.get('content-type') || '';
+          if (!r.ok || !ct.includes('application/pdf')) {
+            try {
+              const j = await r.json();
+              why = j.error || (j.reason === 'raw' ? '服务端未生成预览' : '');
+            } catch (e) { why = 'HTTP ' + r.status; }
+            if (r.status === 413) why = '文件总大小超过 500MB 上限';
+            throw new Error(why || '服务端未生成预览');
+          }
+          const blob = await r.blob();
+          if (seq !== previewSeq) return;
+          previewUrl = URL.createObjectURL(blob);
+          const pc = parseInt(r.headers.get('X-Page-Count') || '0', 10);
+          pvEmpty.textContent = label + ' · 排版预览' + (pc > 0 ? '（' + pc + ' 页）' : '');
+          showFrame(previewUrl);
+        } catch (e) {
+          if (seq !== previewSeq) return;
+          fallbackImgPreview(file, total,
+            e && e.name === 'AbortError' ? '预览超时（图片较大或服务端繁忙）' : (e && e.message));
+        }
+      } else if (officeExts.includes(ext)) {
+        const seq = ++previewSeq;
+        pvEmpty.textContent = file.name + ' · 生成文档预览中…';
+        try {
+          // 文档解析比重排慢, 给 60s
+          const r = await fetchPreview(buildFormData(), 60000);
+          if (seq !== previewSeq) return;
+          const ct = r.headers.get('content-type') || '';
+          if (!r.ok || !ct.includes('text/html')) {
+            let why = '';
+            try { const j = await r.json(); why = j.error || ''; }
+            catch (e) { why = 'HTTP ' + r.status; }
+            if (r.status === 413) why = '文件超过 500MB 上限';
+            throw new Error(why || '服务端未生成文档预览');
+          }
+          const blob = await r.blob();
+          if (seq !== previewSeq) return;
+          previewUrl = URL.createObjectURL(blob);
+          pvEmpty.textContent = file.name + ' · 文档预览';
+          showFrame(previewUrl);
+        } catch (e) {
+          if (seq !== previewSeq) return;
+          pvEmpty.textContent = '该文档无法预览，可直接打印';
+          const msg = document.createElement('div');
+          msg.className = 'pv-msg';
+          const why = (e && e.name === 'AbortError') ? '预览超时'
+            : ((e && e.message) || '文档预览失败');
+          msg.textContent = '⚠️ ' + why
+            + (/开始打印/.test(why) ? '。' : '，可直接点击「开始打印」。');
+          pvBox.appendChild(msg);
+        }
       } else if (txtExts.includes(ext) || file.type.startsWith('text/')) {
         const reader = new FileReader();
         reader.onload = e => {
@@ -336,7 +866,7 @@
     // 设置变动时刷新预览 (防抖); 颜色仅切换灰度, 无需重新生成
     let previewTimer = null;
     function schedulePreview() {
-      if (!fileInput.files.length) return;
+      if (!picked.length) return;
       clearTimeout(previewTimer);
       previewTimer = setTimeout(renderPreview, 350);
     }
@@ -350,6 +880,8 @@
     });
     document.getElementById('color').addEventListener('change', applyMono);
     syncFromMode();  // 初始化缩放联动状态
+    syncImgLayout();  // 初始化图片排版显隐
+    renderFileList(); // 初始化已选文件列表
 
     ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => {
       ev.preventDefault(); drop.classList.add('drag');
@@ -358,14 +890,23 @@
       ev.preventDefault(); drop.classList.remove('drag');
     }));
     drop.addEventListener('drop', ev => {
-      if (ev.dataTransfer.files.length) { fileInput.files = ev.dataTransfer.files; onFile(); }
+      const fs = ev.dataTransfer && ev.dataTransfer.files;
+      if (fs && fs.length) addFiles(fs);
+    });
+    if (btnClearFiles) btnClearFiles.addEventListener('click', () => {
+      if (picked.length) setPicked([]);
     });
 
     function setStatus(cls, msg) { status.className = 'status ' + cls; status.textContent = msg; }
 
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
-      if (!fileInput.files.length) { setStatus('err', '请先选择文件'); return; }
+      if (!picked.length) { setStatus('err', '请先选择文件'); return; }
+      const totalBytes = picked.reduce((s, f) => s + f.size, 0);
+      if (totalBytes > 500 * 1024 * 1024) {
+        setStatus('err', '文件总大小 ' + fmtSize(totalBytes) + ' 超过 500MB 上限, 请减少文件');
+        return;
+      }
       const data = buildFormData();
       btn.disabled = true;
       setStatus('info', '正在上传并打印, 请稍候…');
@@ -380,6 +921,391 @@
         btn.disabled = false;
       }
     });
+
+    // ---------- 扫描页 ----------
+    const scanScanner = document.getElementById('scanScanner');
+    const scanDpi = document.getElementById('scanDpi');
+    const scanMode = document.getElementById('scanMode');
+    const scanFormat = document.getElementById('scanFormat');
+    const scanBtn = document.getElementById('scanBtn');
+    const scanStatus = document.getElementById('scanStatus');
+    const scanPages = document.getElementById('scanPages');
+    const scanCount = document.getElementById('scanCount');
+    const scanActions = document.getElementById('scanActions');
+    const scanHint = document.getElementById('scanHint');
+    const scanExportEnabled = document.getElementById('scanExportEnabled');
+    const scanExportPath = document.getElementById('scanExportPath');
+    const scanExportSave = document.getElementById('scanExportSave');
+    const scanExportStatus = document.getElementById('scanExportStatus');
+    const scanExportCred = document.getElementById('scanExportCred');
+    const scanExportCredHint = document.getElementById('scanExportCredHint');
+    const scanExportUser = document.getElementById('scanExportUser');
+    const scanExportPass = document.getElementById('scanExportPass');
+    const scanExportTest = document.getElementById('scanExportTest');
+
+    // 扫描页元素可能不存在 (无扫描仪时模板不渲染), 用可选链保护
+    const hasScanUI = !!scanBtn;
+
+    let scanItems = [];   // {taskId, ext}
+
+    function scanSetStatus(cls, msg) {
+      if (!scanStatus) return;
+      scanStatus.className = 'status ' + cls; scanStatus.textContent = msg;
+    }
+
+    function scanExportSetStatus(cls, msg) {
+      if (!scanExportStatus) return;
+      scanExportStatus.className = 'status ' + cls;
+      scanExportStatus.textContent = msg;
+    }
+
+    function scanExportShowResult(prefix, j) {
+      let msg = prefix;
+      if (j && j.error) msg += '\n' + j.error;
+      if (j && j.diagnostics && j.diagnostics.length) msg += '\n\n' + j.diagnostics.join('\n');
+      scanExportSetStatus(j && j.ok ? 'ok' : 'err', msg);
+    }
+
+    function updateScanExportCredVisibility() {
+      if (!scanExportCred || !scanExportPath) return;
+      const isUnc = (scanExportPath.value || '').trim().startsWith('\\\\');
+      scanExportCred.style.display = isUnc ? 'flex' : 'none';
+      if (scanExportCredHint) scanExportCredHint.style.display = isUnc ? 'block' : 'none';
+    }
+
+    async function loadScanExportConfig() {
+      if (!scanExportEnabled || !scanExportPath) return;
+      try {
+        const r = await fetch('/api/scan/export_config');
+        const j = await r.json();
+        if (j.ok) {
+          scanExportEnabled.checked = !!j.enabled;
+          scanExportPath.value = j.path || '';
+          scanExportPath.disabled = false;
+          if (scanExportUser) scanExportUser.value = j.username || '';
+          if (scanExportPass) {
+            scanExportPass.value = '';
+            scanExportPass.placeholder = j.has_password ? '已保存密码，留空表示不修改' : '留空表示不修改';
+          }
+          updateScanExportCredVisibility();
+        }
+      } catch (e) { /* 忽略 */ }
+    }
+
+    if (scanExportEnabled && scanExportPath) {
+      scanExportEnabled.addEventListener('change', () => {
+        scanExportPath.disabled = false;
+        if (scanExportEnabled.checked) scanExportPath.focus();
+      });
+      scanExportPath.addEventListener('input', updateScanExportCredVisibility);
+    }
+
+    if (scanExportSave) scanExportSave.addEventListener('click', async () => {
+      const enabled = !!scanExportEnabled.checked;
+      const path = (scanExportPath.value || '').trim();
+      if (enabled && !path) {
+        scanExportSetStatus('err', '请填写导出目录');
+        return;
+      }
+      scanExportSave.disabled = true;
+      scanExportSetStatus('info', '正在保存导出设置…');
+      try {
+        const body = new URLSearchParams();
+        body.append('enabled', enabled ? 'true' : 'false');
+        body.append('path', path);
+        body.append('username', (scanExportUser?.value || '').trim());
+        body.append('password', scanExportPass?.value || '');
+        const r = await fetch('/api/scan/export_config', { method: 'POST', body });
+        const j = await r.json();
+        if (!j.ok) {
+          scanExportShowResult('❌ 保存失败', j);
+          return;
+        }
+        scanExportSetStatus('ok', enabled ? '✅ 已启用，扫描完成后会自动导出到该目录' : '✅ 已关闭自动导出');
+      } catch (e) {
+        scanExportSetStatus('err', '❌ ' + e.message);
+      } finally {
+        scanExportSave.disabled = false;
+      }
+    });
+
+    if (scanExportTest) scanExportTest.addEventListener('click', async () => {
+      const path = (scanExportPath.value || '').trim();
+      if (!path) {
+        scanExportSetStatus('err', '请填写导出目录');
+        return;
+      }
+      scanExportTest.disabled = true;
+      scanExportSetStatus('info', '正在测试连接…');
+      try {
+        const body = new URLSearchParams();
+        body.append('path', path);
+        body.append('username', (scanExportUser?.value || '').trim());
+        body.append('password', scanExportPass?.value || '');
+        const r = await fetch('/api/scan/export_test', { method: 'POST', body });
+        const j = await r.json();
+        scanExportShowResult(j.ok ? '✅ 连接成功，该目录可写' : '❌ 连接失败', j);
+      } catch (e) {
+        scanExportSetStatus('err', '❌ ' + e.message);
+      } finally {
+        scanExportTest.disabled = false;
+      }
+    });
+
+    loadScanExportConfig();
+
+    async function refreshScanners() {
+      if (!scanScanner) return;
+      try {
+        const r = await fetch('/api/scanners');
+        const j = await r.json();
+        if (j.ok && j.scanners && j.scanners.length) {
+          const cur = scanScanner.value;
+          scanScanner.innerHTML = '';
+          j.scanners.forEach(s => {
+            const o = document.createElement('option');
+            o.value = s.id; o.textContent = s.name;
+            scanScanner.appendChild(o);
+          });
+          if (cur) scanScanner.value = cur;
+        }
+      } catch (e) { /* 忽略 */ }
+    }
+
+    function renderScanPages() {
+      if (!scanPages) return;
+      scanPages.innerHTML = '';
+      scanItems.forEach((it, idx) => {
+        const item = document.createElement('div');
+        item.className = 'scan-item';
+        const img = document.createElement('img');
+        img.src = '/api/scan/' + it.taskId + '/download?inline=1';
+        img.alt = '第 ' + (idx + 1) + ' 页';
+        img.title = '点击放大查看';
+        img.style.cursor = 'zoom-in';
+        img.addEventListener('click', () => lbOpen(idx));
+        item.appendChild(img);
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const label = document.createElement('span');
+        label.textContent = '第 ' + (idx + 1) + ' 页 · ' + it.ext.toUpperCase();
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'del'; del.textContent = '删除';
+        del.addEventListener('click', () => {
+          scanItems.splice(idx, 1);
+          renderScanPages();
+        });
+        meta.appendChild(label); meta.appendChild(del);
+        item.appendChild(meta);
+        scanPages.appendChild(item);
+      });
+      scanCount.textContent = String(scanItems.length);
+      scanActions.style.display = scanItems.length ? 'flex' : 'none';
+      scanHint.textContent = scanItems.length ? '可继续点击「开始扫描」追加页' : '点击「开始扫描」逐页扫描';
+    }
+
+    // lightbox
+    const lb = document.getElementById('lb');
+    const lbImg = document.getElementById('lbImg');
+    const lbTitle = document.getElementById('lbTitle');
+    const lbStage = document.getElementById('lbStage');
+    const lbPrev = document.getElementById('lbPrev');
+    const lbNext = document.getElementById('lbNext');
+    const lbZoom = document.getElementById('lbZoom');
+    const lbClose = document.getElementById('lbClose');
+    let lbIndex = 0;
+
+    function lbRender() {
+      const it = scanItems[lbIndex];
+      if (!it) return;
+      lbImg.classList.remove('zoomed');
+      lbZoom.textContent = '放大';
+      lbImg.src = '/api/scan/' + it.taskId + '/download?inline=1';
+      lbTitle.textContent = '第 ' + (lbIndex + 1) + ' 页 / 共 ' + scanItems.length + ' 页';
+      lbPrev.disabled = lbIndex <= 0;
+      lbNext.disabled = lbIndex >= scanItems.length - 1;
+      lbStage.scrollTop = 0; lbStage.scrollLeft = 0;
+    }
+    function lbOpen(i) {
+      if (!scanItems.length) return;
+      lbIndex = Math.max(0, Math.min(i, scanItems.length - 1));
+      lbRender();
+      lb.classList.add('open');
+    }
+    function lbHide() { lb.classList.remove('open'); lbImg.removeAttribute('src'); }
+    function lbStep(d) {
+      const n = lbIndex + d;
+      if (n < 0 || n >= scanItems.length) return;
+      lbIndex = n; lbRender();
+    }
+    lbImg.addEventListener('click', () => {
+      const z = lbImg.classList.toggle('zoomed');
+      lbZoom.textContent = z ? '缩小' : '放大';
+      lbStage.scrollTop = 0; lbStage.scrollLeft = 0;
+    });
+    lbZoom.addEventListener('click', () => lbImg.click());
+    lbClose.addEventListener('click', lbHide);
+    lbPrev.addEventListener('click', () => lbStep(-1));
+    lbNext.addEventListener('click', () => lbStep(1));
+    lb.addEventListener('click', (e) => {
+      if (e.target === lb || e.target === lbStage) lbHide();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!lb.classList.contains('open')) return;
+      if (e.key === 'Escape') lbHide();
+      else if (e.key === 'ArrowLeft') lbStep(-1);
+      else if (e.key === 'ArrowRight') lbStep(1);
+    });
+
+    if (hasScanUI) {
+      scanBtn.addEventListener('click', async () => {
+        if (!scanScanner.value) { scanSetStatus('err', '未选择扫描仪'); return; }
+        scanBtn.disabled = true;
+        scanSetStatus('info', '正在扫描, 请稍候…（请勿移动稿台上的原稿）');
+        let taskId;
+        try {
+          const fd = new FormData();
+          fd.append('scanner', scanScanner.value);
+          fd.append('dpi', scanDpi.value);
+          fd.append('mode', scanMode.value);
+          fd.append('format', scanFormat.value);
+          const r = await fetch('/api/scan', { method: 'POST', body: fd });
+          const j = await r.json();
+          if (!j.ok) throw new Error(j.error || '提交扫描失败');
+          taskId = j.task_id;
+        } catch (e) {
+          scanSetStatus('err', '❌ ' + e.message);
+          scanBtn.disabled = false;
+          return;
+        }
+
+        const timer = setInterval(async () => {
+          try {
+            const r = await fetch('/api/scan/' + taskId);
+            const j = await r.json();
+            if (j.state === 'done') {
+              clearInterval(timer);
+              const ext = (j.file || '').split('.').pop() || 'png';
+              scanItems.push({ taskId, ext });
+              renderScanPages();
+              scanBtn.disabled = false;
+              let msg = '✅ 第 ' + scanItems.length + ' 页扫描完成';
+              if (j.export && j.export.enabled) {
+                if (j.export.ok) {
+                  msg += '\n📁 已导出: ' + (j.export.file || j.export.path);
+                } else {
+                  msg += '\n⚠️ 导出失败: ' + (j.export.error || '未知错误');
+                }
+              }
+              scanSetStatus('ok', msg);
+            } else if (j.state === 'error') {
+              clearInterval(timer);
+              scanBtn.disabled = false;
+              scanSetStatus('err', '❌ ' + (j.error || '扫描失败'));
+            }
+          } catch (e) { /* 忽略单次轮询失败 */ }
+        }, 800);
+
+        setTimeout(() => {
+          if (scanBtn.disabled) {
+            clearInterval(timer);
+            scanBtn.disabled = false;
+            scanSetStatus('err', '❌ 扫描超时, 请重试');
+          }
+        }, 120000);
+      });
+
+      const dlPdf = document.getElementById('dlPdf');
+      const dlImages = document.getElementById('dlImages');
+      const dlZip = document.getElementById('dlZip');
+      const scanPrint = document.getElementById('scanPrint');
+
+      async function buildScanPdf() {
+        const fd = new FormData();
+        fd.append('ids', scanItems.map(x => x.taskId).join(','));
+        const r = await fetch('/api/scan_pdf', { method: 'POST', body: fd });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.error || '合并失败');
+        return j.task_id;
+      }
+
+      if (dlPdf) dlPdf.addEventListener('click', async () => {
+        if (!scanItems.length) return;
+        dlPdf.disabled = true;
+        try {
+          const tid = await buildScanPdf();
+          window.location.href = '/api/scan/' + tid + '/download';
+        } catch (e) { alert('合并失败: ' + e.message); }
+        finally { dlPdf.disabled = false; }
+      });
+
+      if (dlZip) dlZip.addEventListener('click', async () => {
+        if (!scanItems.length) return;
+        dlZip.disabled = true;
+        try {
+          const fd = new FormData();
+          fd.append('ids', scanItems.map(x => x.taskId).join(','));
+          const r = await fetch('/api/scan_zip', { method: 'POST', body: fd });
+          if (!r.ok) {
+            let msg = '打包失败';
+            try { const j = await r.json(); msg = j.error || msg; } catch (e) {}
+            throw new Error(msg);
+          }
+          const blob = await r.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = 'scans.zip';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch (e) {
+          alert('打包下载失败: ' + e.message);
+        } finally { dlZip.disabled = false; }
+      });
+
+      if (dlImages) dlImages.addEventListener('click', () => {
+        if (!scanItems.length) return;
+        scanItems.forEach((x, i) => {
+          setTimeout(() => {
+            const a = document.createElement('a');
+            a.href = '/api/scan/' + x.taskId + '/download';
+            a.download = '';
+            document.body.appendChild(a); a.click(); a.remove();
+          }, i * 700);
+        });
+      });
+
+      if (scanPrint) scanPrint.addEventListener('click', async () => {
+        if (!scanItems.length) return;
+        scanPrint.disabled = true;
+        scanSetStatus('info', '正在准备扫描件打印…');
+        try {
+          const tid = await buildScanPdf();
+          const resp = await fetch('/api/scan/' + tid + '/download');
+          const blob = await resp.blob();
+          const file = new File([blob], 'scans.pdf', { type: 'application/pdf' });
+          const data = buildFormData();
+          data.delete('file');
+          data.append('file', file, 'scans.pdf');
+          const pr = await fetch('/api/print', { method: 'POST', body: data });
+          const pj = await pr.json();
+          if (pj.ok) scanSetStatus('ok', '✅ ' + (pj.message || '打印任务已发送'));
+          else scanSetStatus('err', '❌ ' + (pj.error || '打印失败'));
+        } catch (e) {
+          scanSetStatus('err', '❌ ' + e.message);
+        } finally {
+          scanPrint.disabled = false;
+        }
+      });
+    }
   </script>
 </body>
 </html>
+
+
+
+
+
+
+
+
+

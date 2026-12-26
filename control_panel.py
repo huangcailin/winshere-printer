@@ -2,7 +2,7 @@
 Winshere Printer 控制面板 (桌面 GUI)
 
 功能:
-  - 启动 / 停止 内网共享打印 Web 服务
+  - 启动 / 停止 内网共享打印 / 扫描 Web 服务
   - 设置自定义监听端口 (记忆到 config.json)
   - 显示内网访问地址, 一键在浏览器打开 / 复制
   - 查看服务运行日志
@@ -121,7 +121,7 @@ class ControlPanel:
 
         top = ttk.Frame(self.root)
         top.pack(fill="x", **pad)
-        ttk.Label(top, text="🖨️ 内网共享打印服务", font=("Microsoft YaHei", 14, "bold")).pack(
+        ttk.Label(top, text="🖨️📷 内网共享打印 / 扫描服务", font=("Microsoft YaHei", 14, "bold")).pack(
             side="left"
         )
         self.status_label = ttk.Label(

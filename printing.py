@@ -166,6 +166,244 @@ def clamp_scale(percent) -> int:
     return max(SCALE_MIN, min(p, SCALE_MAX))
 
 
+# ---- 图片排版 -------------------------------------------------------------
+
+# 图片格式 (与 SUMATRA_EXTS 中的图片部分保持一致)
+IMG_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
+
+# 排版方式: fit=适应整页 / fill=铺满裁切 / actual=实际大小 / grid=多张拼版
+IMG_LAYOUT_MODES = ("fit", "fill", "actual", "grid")
+IMG_ALIGNS = ("center", "top-left", "top-right", "bottom-left", "bottom-right")
+IMG_PER_PAGE_CHOICES = (1, 2, 4, 6, 9)
+# 每页张数 -> (行, 列)
+_GRID_ROWS_COLS = {1: (1, 1), 2: (2, 1), 4: (2, 2), 6: (3, 2), 9: (3, 3)}
+
+
+def _paper_px(paper: str, orientation: str, dpi: int) -> tuple[int, int]:
+    """把纸张换算成指定 dpi 下的像素尺寸; orientation=landscape 时横置。"""
+    pw, ph = PAPER_POINTS.get(paper, PAPER_POINTS["A4"])
+    w = int(round(pw / 72.0 * dpi))
+    h = int(round(ph / 72.0 * dpi))
+    if orientation == "landscape":
+        w, h = h, w
+    return max(w, 1), max(h, 1)
+
+
+def natural_key(name: str) -> list:
+    """文件名自然排序: scan2 排在 scan10 之前。"""
+    import re as _re
+
+    return [int(t) if t.isdigit() else t.lower() for t in _re.split(r"(\d+)", name)]
+
+
+def _align_offset(free_x: float, free_y: float, align: str) -> tuple[float, float]:
+    """按对齐方式计算图片在剩余空间里的偏移。"""
+    if align.endswith("left"):
+        ox = 0.0
+    elif align.endswith("right"):
+        ox = free_x
+    else:
+        ox = free_x / 2.0
+    if align.startswith("top"):
+        oy = 0.0
+    elif align.startswith("bottom"):
+        oy = free_y
+    else:
+        oy = free_y / 2.0
+    return ox, oy
+
+
+def _to_rgb(im):
+    """把图片转成可粘贴到白底画布的 RGB 图, 透明部分填白。"""
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(im)
+    if im.mode in ("RGBA", "LA", "P"):
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, "white")
+        bg.paste(rgba, mask=rgba.split()[-1])
+        return bg
+    if im.mode != "RGB":
+        return im.convert("RGB")
+    return im
+
+
+def _paste_image(canvas, im, box, mode: str, align: str, dpi: int,
+                 rotate_landscape: bool, scale_percent: int) -> bool:
+    """把一张图片按排版方式贴到画布的 box=(x, y, w, h) 内, 返回是否成功。"""
+    from PIL import Image
+
+    bx, by, bw, bh = box
+    bx, by = int(round(bx)), int(round(by))
+    bw, bh = max(1, int(round(bw))), max(1, int(round(bh)))
+    try:
+        im = _to_rgb(im)
+    except Exception:  # noqa: BLE001 - 单张图片损坏时跳过
+        return False
+    if im.width <= 0 or im.height <= 0:
+        return False
+    if rotate_landscape and im.width > im.height and bh > bw:
+        im = im.rotate(90, expand=True)
+
+    if mode == "fill":
+        # 铺满格子: 按比例放大到覆盖, 再按对齐方式裁掉多余部分
+        scale = max(bw / im.width, bh / im.height)
+        nw, nh = max(1, round(im.width * scale)), max(1, round(im.height * scale))
+        im = im.resize((nw, nh), Image.LANCZOS)
+        ox, oy = _align_offset(nw - bw, nh - bh, align)
+        ox = max(0, min(int(round(ox)), nw - bw))
+        oy = max(0, min(int(round(oy)), nh - bh))
+        im = im.crop((ox, oy, ox + bw, oy + bh))
+        canvas.paste(im, (bx, by))
+        return True
+
+    if mode == "actual":
+        # 实际大小: 依据图片 DPI (缺省 300) 换算物理尺寸
+        eff = 300.0
+        try:
+            info = im.info.get("dpi")
+            if info:
+                dx = float(info[0])
+                if 50 <= dx <= 2400:
+                    eff = dx
+        except (TypeError, ValueError, IndexError):
+            pass
+        scale = (dpi / eff) * (scale_percent / 100.0)
+    elif mode == "grid":
+        scale = min(bw / im.width, bh / im.height)
+    else:  # fit
+        scale = min(bw / im.width, bh / im.height) * (scale_percent / 100.0)
+
+    nw = max(1, round(im.width * scale))
+    nh = max(1, round(im.height * scale))
+    if (nw, nh) != im.size:
+        im = im.resize((nw, nh), Image.LANCZOS)
+    if nw > bw or nh > bh:
+        # 超出格子时按对齐方式裁切
+        ox, oy = _align_offset(nw - bw, nh - bh, align)
+        ox = max(0, min(int(round(ox)), nw - bw))
+        oy = max(0, min(int(round(oy)), nh - bh))
+        im = im.crop((ox, oy, ox + bw, oy + bh))
+        nw, nh = im.size
+    ox, oy = _align_offset(bw - nw, bh - nh, align)
+    canvas.paste(im, (bx + int(round(ox)), by + int(round(oy))))
+    return True
+
+
+def compose_images_pdf(
+    paths: list[str],
+    dst: str,
+    paper: str = "A4",
+    orientation: str = "portrait",
+    mode: str = "fit",
+    per_page: int = 1,
+    margin_mm: float = 0.0,
+    gap_mm: float = 0.0,
+    align: str = "center",
+    dpi: int = 300,
+    rotate_landscape: bool = False,
+    scale_percent: int = 100,
+    sort_by_name: bool = True,
+) -> int:
+    """把一张或多张图片按排版设置生成整页 PDF, 返回页数。
+
+    预览与打印共用此函数, 保证「所见即所得」。
+    """
+    from PIL import Image
+
+    if not paths:
+        raise PrintError("没有可排版的图片")
+    if orientation not in ("portrait", "landscape"):
+        orientation = "portrait"
+    if mode not in IMG_LAYOUT_MODES:
+        mode = "fit"
+    if align not in IMG_ALIGNS:
+        align = "center"
+    per_page = per_page if per_page in _GRID_ROWS_COLS else 1
+    rows, cols = _GRID_ROWS_COLS[per_page]
+    dpi = max(72, min(int(dpi), 600))
+    scale_percent = clamp_scale(scale_percent)
+
+    items = [p for p in paths if os.path.isfile(p)]
+    if not items:
+        raise PrintError("图片文件不存在或已过期")
+    if sort_by_name:
+        items.sort(key=lambda p: natural_key(os.path.basename(p)))
+
+    width, height = _paper_px(paper, orientation, dpi)
+    margin = max(0.0, min(float(margin_mm), 50.0)) / 25.4 * dpi
+    gap = max(0.0, min(float(gap_mm), 50.0)) / 25.4 * dpi
+    cell_w = (width - 2 * margin - (cols - 1) * gap) / cols
+    cell_h = (height - 2 * margin - (rows - 1) * gap) / rows
+    if cell_w < 10 or cell_h < 10:
+        raise PrintError("页边距过大, 已超出版面可用区域")
+
+    tmp_dir = os.path.dirname(os.path.abspath(dst)) or None
+    page_files: list[str] = []
+    pages: list = []
+    keep_pages = not HAVE_PYPDF  # 无 pypdf 时退化为一次性多页保存
+    any_pasted = False
+    try:
+        for start in range(0, len(items), per_page):
+            canvas = Image.new("RGB", (width, height), "white")
+            page_ok = False
+            for slot, path in enumerate(items[start:start + per_page]):
+                r, c = divmod(slot, cols)
+                box = (
+                    margin + c * (cell_w + gap),
+                    margin + r * (cell_h + gap),
+                    cell_w,
+                    cell_h,
+                )
+                try:
+                    with Image.open(path) as im:
+                        if mode != "actual":
+                            # 超大图先按格子尺寸做快速解码 (JPEG DCT 缩放),
+                            # 避免对全尺寸图做 LANCZOS 导致预览卡顿
+                            try:
+                                im.draft("RGB", (max(1, int(cell_w)), max(1, int(cell_h))))
+                            except Exception:  # noqa: BLE001 - 非 JPEG 等格式不支持 draft
+                                pass
+                        im.load()
+                        if _paste_image(canvas, im, box, mode, align, dpi,
+                                        rotate_landscape, scale_percent):
+                            any_pasted = True
+                            page_ok = True
+                except Exception:  # noqa: BLE001 - 单张损坏不影响其它图片
+                    continue
+            if not page_ok:
+                continue  # 整页图片都无法读取时不输出空白页
+            if keep_pages:
+                pages.append(canvas)
+            else:
+                fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=tmp_dir)
+                os.close(fd)
+                canvas.save(tmp, "PDF", resolution=float(dpi), quality=92)
+                page_files.append(tmp)
+
+        if not any_pasted:
+            raise PrintError("图片均无法读取, 请确认文件格式")
+
+        if keep_pages:
+            pages[0].save(
+                dst, "PDF", resolution=float(dpi), save_all=True,
+                append_images=pages[1:], quality=92,
+            )
+        else:
+            writer = PdfWriter()
+            for p in page_files:
+                writer.add_page(PdfReader(p).pages[0])
+            with open(dst, "wb") as fh:
+                writer.write(fh)
+        return len(pages) if keep_pages else len(page_files)
+    finally:
+        for p in page_files:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
 def _parse_pages(pages: str, total: int) -> list[int]:
     """解析 "1-5,8" 这样的页码范围为 0 基索引列表; 空或非法返回全部页。"""
     pages = (pages or "").strip().replace(" ", "")
@@ -273,6 +511,7 @@ def _build_sumatra_settings(
     scale: str = "noscale",
     paper: str = "A4",
     pages: str = "",
+    orientation: str = "",
 ) -> str:
     """构造 SumatraPDF -print-settings 字符串。
 
@@ -289,6 +528,8 @@ def _build_sumatra_settings(
     tokens.append(scale)
     if paper:
         tokens.append(f"paper={paper}")
+    if orientation in ("landscape", "portrait"):
+        tokens.append(orientation)
     if color == "mono":
         tokens.append("monochrome")
     elif color == "color":
@@ -316,8 +557,14 @@ def print_file(
     pages: str = "",
     auto_rotate: bool = True,
     auto_center: bool = True,
+    orientation: str = "",
+    preformatted: bool = False,
 ) -> str:
-    """打印一个文件, 返回所用打印方式的描述。失败抛 PrintError。"""
+    """打印一个文件, 返回所用打印方式的描述。失败抛 PrintError。
+
+    preformatted=True 表示页面几何已烘焙好 (如图片排版生成的 PDF), 不再做
+    normalize_pdf 二次重排, 以免把横向页面裁成纵向。
+    """
     if not os.path.isfile(path):
         raise PrintError(f"文件不存在: {path}")
     if not (IS_WINDOWS and HAVE_PYWIN32):
@@ -352,7 +599,7 @@ def print_file(
         else:
             print_scale = "noscale"
         print_pages = pages
-        if ext == ".pdf" and HAVE_PYPDF:
+        if ext == ".pdf" and HAVE_PYPDF and not preformatted:
             try:
                 fd, normalized = tempfile.mkstemp(
                     suffix=".pdf", dir=os.path.dirname(path) or None
@@ -373,7 +620,8 @@ def print_file(
                 print_path = path
 
         settings = _build_sumatra_settings(
-            color, duplex, scale=print_scale, paper=paper, pages=print_pages
+            color, duplex, scale=print_scale, paper=paper, pages=print_pages,
+            orientation=orientation,
         )
         try:
             # SumatraPDF 不直接支持份数, 通过多次提交实现
