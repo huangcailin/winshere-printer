@@ -9,6 +9,8 @@ pystray>=0.19
 Pillow>=10.0
 # PDF 规范化 (自动旋转 / 自动居中 / 按纸张缩放)
 pypdf>=4.0
+# PDF 逐页渲染成 PNG (移动端浏览器不支持内嵌 PDF 预览)
+PyMuPDF>=1.24
 # Office 文档预览 (docx / xlsx / pptx -> HTML, 无需安装 Office)
 python-docx>=1.1
 openpyxl>=3.1

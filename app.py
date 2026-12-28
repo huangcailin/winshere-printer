@@ -10,6 +10,7 @@ Winshere Printer - 内网共享打印 / 扫描 Web 服务
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import io
 import json
@@ -705,28 +706,30 @@ def api_print():
         _remove_files(saved)
 
 
-@app.route("/api/preview", methods=["POST"])
-def api_preview():
-    """返回按当前设置排版后的 PDF, 让网页预览与实际打印一致。
+def _preview_ext(files, names) -> str:
+    """推断预览目标扩展名 (浏览器原始文件名优先, 避免中文被 secure_filename 去掉)。"""
+    f = files[0]
+    filename = names[0]
+    raw_ext = os.path.splitext(f.filename or "")[1].lower()
+    ext = os.path.splitext(filename)[1].lower()
+    if raw_ext and ext != raw_ext:
+        ext = raw_ext
+    return ext
 
-    图片: 用 Pillow 排版成整页 PDF; PDF: 用 pypdf 规范化;
-    其它类型返回 reason=raw, 由前端做客户端预览。
+
+def _compose_preview_pdf(files, names) -> tuple[str, int]:
+    """按当前表单设置生成排版预览 PDF, 返回 (临时 PDF 路径, 页数)。
+
+    图片: 用 Pillow 拼版成整页 PDF; PDF: 用 pypdf 规范化。
+    调用方负责删除返回的临时文件。
     """
-    files = [f for f in request.files.getlist("file") if f and f.filename]
-    if not files:
-        return jsonify(ok=False, error="未选择文件"), 400
-
-    names = [secure_filename(f.filename) or "upload" for f in files]
-    _ensure_upload_dir()
+    opts = _read_options(request.form)
+    layout = _read_image_layout(request.form)
 
     if all(_is_image_name(n) for n in names):
-        opts = _read_options(request.form)
-        layout = _read_image_layout(request.form)
-        saved: list[str] = []
-        composed: str | None = None
+        saved, names = _save_uploads(files, names)
+        composed = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_preview.pdf")
         try:
-            saved, names = _save_uploads(files, names)
-            composed = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_preview.pdf")
             page_count = printing.compose_images_pdf(
                 saved, composed,
                 paper=opts["paper"],
@@ -741,18 +744,9 @@ def api_preview():
                 scale_percent=opts["scale_percent"],
                 sort_by_name=False,
             )
-            data = _read_file_bytes(composed)
-            return Response(
-                data, mimetype="application/pdf",
-                headers={"X-Page-Count": str(page_count)},
-            )
-        except Exception as exc:  # noqa: BLE001 - 预览失败时由前端回退到客户端预览
-            traceback.print_exc()
-            return jsonify(ok=False, reason="raw", error=str(exc)), 200
         finally:
-            if composed:
-                _remove_files([composed])
             _remove_files(saved)
+        return composed, page_count
 
     f = files[0]
     filename = names[0]
@@ -764,25 +758,6 @@ def api_preview():
         if not filename.lower().endswith(raw_ext):
             filename += raw_ext
 
-    # ---- Office 文档: 服务端解析 OOXML 渲染成 HTML (无需本机安装 Office) ----
-    if ext in office_preview.OFFICE_EXTS:
-        src = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_{filename}")
-        f.save(src)
-        try:
-            html = office_preview.render_html(src)
-            return Response(html, mimetype="text/html")
-        except office_preview.OfficePreviewError as exc:
-            return jsonify(ok=False, reason="office", error=str(exc)), 200
-        except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return jsonify(ok=False, reason="office", error=f"Office 预览失败: {exc}"), 200
-        finally:
-            _remove_files([src])
-
-    if ext != ".pdf" or not printing.HAVE_PYPDF:
-        return jsonify(ok=False, reason="raw"), 200
-
-    opts = _read_options(request.form)
     src = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_{filename}")
     dst = src + ".preview.pdf"
     f.save(src)
@@ -797,17 +772,102 @@ def api_preview():
             pages=opts["pages"],
             margin_mm=opts["margin_mm"],
         )
-        with open(dst, "rb") as fh:
-            data = fh.read()
-        return Response(data, mimetype="application/pdf")
-    except Exception as exc:  # noqa: BLE001
-        return jsonify(ok=False, error=f"预览生成失败: {exc}"), 500
     finally:
-        for p in (src, dst):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _remove_files([src])
+    return dst, 0
+
+
+@app.route("/api/preview", methods=["POST"])
+def api_preview():
+    """返回按当前设置排版后的 PDF, 让网页预览与实际打印一致。
+
+    图片: 用 Pillow 排版成整页 PDF; PDF: 用 pypdf 规范化;
+    其它类型返回 reason=raw, 由前端做客户端预览。
+    """
+    files = [f for f in request.files.getlist("file") if f and f.filename]
+    if not files:
+        return jsonify(ok=False, error="未选择文件"), 400
+
+    names = [secure_filename(f.filename) or "upload" for f in files]
+    _ensure_upload_dir()
+    ext = _preview_ext(files, names)
+
+    # ---- Office 文档: 服务端解析 OOXML 渲染成 HTML (无需本机安装 Office) ----
+    if ext in office_preview.OFFICE_EXTS:
+        f = files[0]
+        filename = names[0]
+        if ext and not filename.lower().endswith(ext):
+            filename += ext
+        src = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_{filename}")
+        f.save(src)
+        try:
+            html = office_preview.render_html(src)
+            return Response(html, mimetype="text/html")
+        except office_preview.OfficePreviewError as exc:
+            return jsonify(ok=False, reason="office", error=str(exc)), 200
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return jsonify(ok=False, reason="office", error=f"Office 预览失败: {exc}"), 200
+        finally:
+            _remove_files([src])
+
+    if ext != ".pdf" and not all(_is_image_name(n) for n in names):
+        return jsonify(ok=False, reason="raw"), 200
+    if ext == ".pdf" and not printing.HAVE_PYPDF:
+        return jsonify(ok=False, reason="raw"), 200
+
+    composed: str | None = None
+    try:
+        composed, page_count = _compose_preview_pdf(files, names)
+        data = _read_file_bytes(composed)
+        return Response(
+            data, mimetype="application/pdf",
+            headers={"X-Page-Count": str(page_count)},
+        )
+    except Exception as exc:  # noqa: BLE001 - 预览失败时由前端回退到客户端预览
+        traceback.print_exc()
+        return jsonify(ok=False, reason="raw", error=str(exc)), 200
+    finally:
+        if composed:
+            _remove_files([composed])
+
+
+@app.route("/api/preview_pages", methods=["POST"])
+def api_preview_pages():
+    """把排版后的 PDF 逐页渲染成 PNG 返回 (JSON + base64)。
+
+    移动端浏览器 (iOS Safari / 部分安卓 WebView) 不支持 iframe 内嵌 PDF,
+    会显示空白, 因此预览统一改为服务端渲染成图片, 桌面与手机效果一致。
+    """
+    files = [f for f in request.files.getlist("file") if f and f.filename]
+    if not files:
+        return jsonify(ok=False, error="未选择文件"), 400
+
+    names = [secure_filename(f.filename) or "upload" for f in files]
+    _ensure_upload_dir()
+    ext = _preview_ext(files, names)
+
+    if ext != ".pdf" and not all(_is_image_name(n) for n in names):
+        return jsonify(ok=False, reason="raw"), 200
+    if ext == ".pdf" and not printing.HAVE_PYPDF:
+        return jsonify(ok=False, reason="raw"), 200
+
+    composed: str | None = None
+    try:
+        composed, _ = _compose_preview_pdf(files, names)
+        total, pngs = printing.render_pdf_pages(composed)
+        return jsonify(
+            ok=True,
+            page_count=total,
+            previewed=len(pngs),
+            pages=[base64.b64encode(p).decode("ascii") for p in pngs],
+        )
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return jsonify(ok=False, reason="raw", error=str(exc)), 200
+    finally:
+        if composed:
+            _remove_files([composed])
 
 
 # ---------------------------------------------------------------------------

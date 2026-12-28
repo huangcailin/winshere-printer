@@ -31,6 +31,20 @@ try:
 except Exception:  # noqa: BLE001
     HAVE_PYPDF = False
 
+# PyMuPDF 用于把 PDF 渲染成 PNG: 移动端浏览器 (iOS Safari / 部分安卓 WebView)
+# 不支持 iframe 内嵌 PDF 会显示空白, 因此预览改为服务端渲染成图片返回。
+try:  # pragma: no cover - 取决于运行环境
+    import pymupdf  # type: ignore
+
+    HAVE_PYMUPDF = True
+except Exception:  # noqa: BLE001
+    try:
+        import fitz as pymupdf  # type: ignore
+
+        HAVE_PYMUPDF = True
+    except Exception:  # noqa: BLE001
+        HAVE_PYMUPDF = False
+
 try:  # pragma: no cover - 仅 Windows
     import win32api  # type: ignore
     import win32print  # type: ignore
@@ -511,6 +525,41 @@ def normalize_pdf(
 
     with open(dst, "wb") as fh:
         writer.write(fh)
+
+
+# 预览最多渲染的页数 (避免几十页 PDF 一次渲染过慢 / 响应过大)
+PREVIEW_MAX_PAGES = 10
+# 预览渲染分辨率 (dpi); 100 兼顾清晰度与体积
+PREVIEW_DPI = 100
+
+
+def render_pdf_pages(
+    pdf_path: str,
+    dpi: int = PREVIEW_DPI,
+    max_pages: int = PREVIEW_MAX_PAGES,
+) -> tuple[int, list[bytes]]:
+    """把 PDF 逐页渲染成 PNG, 返回 (总页数, 前 max_pages 页的 PNG 字节)。
+
+    移动端浏览器不支持 iframe 内嵌 PDF (显示空白), 因此预览统一改为
+    服务端渲染成图片返回, 桌面与手机显示效果一致。
+    """
+    if not HAVE_PYMUPDF:
+        raise PrintError("服务器未安装 PDF 渲染组件(PyMuPDF), 无法生成图片预览")
+    try:
+        doc = pymupdf.open(pdf_path)
+    except Exception as exc:  # noqa: BLE001
+        raise PrintError(f"PDF 渲染失败: {exc}") from exc
+    try:
+        total = int(doc.page_count)
+        pngs: list[bytes] = []
+        for i in range(min(total, max_pages)):
+            pix = doc.load_page(i).get_pixmap(dpi=dpi)
+            pngs.append(pix.tobytes("png"))
+        return total, pngs
+    except Exception as exc:  # noqa: BLE001
+        raise PrintError(f"PDF 渲染失败: {exc}") from exc
+    finally:
+        doc.close()
 
 
 def _build_sumatra_settings(
