@@ -14,6 +14,7 @@ import base64
 import datetime
 import io
 import os
+import re
 from html import escape
 
 OFFICE_EXTS = {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"}
@@ -74,10 +75,30 @@ def _color(value) -> str:
     return ""
 
 
-def _pt_size(size) -> str:
+def _pt_size(size, scale: float = 1.0) -> str:
     try:
-        pt = float(size.pt)
+        pt = float(size.pt) * scale
         return "%gpt" % pt
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+_HIGHLIGHT_COLORS = {
+    "BLACK": "#000000", "BLUE": "#0000ff", "CYAN": "#00ffff",
+    "GREEN": "#00ff00", "MAGENTA": "#ff00ff", "RED": "#ff0000",
+    "YELLOW": "#ffff00", "WHITE": "#ffffff", "DARK_BLUE": "#000080",
+    "DARK_CYAN": "#008080", "DARK_GREEN": "#008000",
+    "DARK_MAGENTA": "#800080", "DARK_RED": "#800000",
+    "DARK_YELLOW": "#808000", "DARK_GRAY": "#808080",
+    "LIGHT_GRAY": "#c0c0c0",
+}
+
+
+def _highlight_color(value) -> str:
+    """? Word ????????? CSS ???"""
+    try:
+        name = getattr(value, "name", str(value)).upper()
+        return _HIGHLIGHT_COLORS.get(name, "")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -87,32 +108,43 @@ _BASE_CSS = """
 html, body { margin:0; padding:0; }
 body { padding:14px; background:#e5e7eb; color:#111827;
   font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
-  font-size:11pt; line-height:1.55; -webkit-text-size-adjust:100%; }
-.doc { width:210mm; max-width:100%; margin:0 auto; background:#fff;
-  padding:16mm 15mm; box-shadow:0 1px 4px rgba(0,0,0,.16); }
+  font-size:11pt; line-height:1.55; -webkit-text-size-adjust:100%;
+  width:max-content; }
+.doc { width:210mm; min-height:297mm; margin:0 auto; background:#fff;
+  padding:16mm 15mm; box-shadow:0 1px 4px rgba(0,0,0,.16);
+  overflow-wrap:break-word; position:relative; }
 .doc p { margin:0 0 6px; }
 .doc h1, .doc h2, .doc h3, .doc h4 { margin:14px 0 8px; line-height:1.3; }
 .doc h1 { font-size:20pt; } .doc h2 { font-size:16pt; } .doc h3 { font-size:13pt; }
 .doc h4 { font-size:11.5pt; }
-.doc table { border-collapse:collapse; width:100%; margin:8px 0; }
-.doc td, .doc th { border:1px solid #9ca3af; padding:4px 6px; vertical-align:top; }
+.doc table { border-collapse:collapse; width:100%; margin:8px 0; table-layout:auto; }
+.doc td, .doc th { border:1px solid #9ca3af; padding:4px 6px; vertical-align:top;
+  overflow-wrap:break-word; }
 .doc img { max-width:100%; height:auto; }
+.doc .textbox { border:1px solid #e5e7eb; background:#fafafa; padding:4px 6px; margin:4px 0;
+  box-sizing:border-box; }
+.doc .textbox table { width:100%; }
+.doc .page-break { display:block; height:0; border-top:1px dashed #cbd5e1; margin:12px 0; }
+.doc .page-break-before { break-before:page; }
 .doc .empty-tip { color:#9ca3af; font-style:italic; }
-.sheet { width:210mm; max-width:100%; margin:0 auto 14px; background:#fff;
-  padding:10mm; box-shadow:0 1px 4px rgba(0,0,0,.16); overflow:auto; }
+.sheet { width:max-content; min-width:210mm; margin:0 auto 14px; background:#fff;
+  padding:10mm; box-shadow:0 1px 4px rgba(0,0,0,.16); overflow:visible; }
 .sheet-title { font-size:13pt; font-weight:700; margin:0 0 8px; }
-.sheet table { border-collapse:collapse; table-layout:fixed; }
+.sheet table { border-collapse:collapse; table-layout:fixed; width:max-content; }
 .sheet td { border:1px solid #d1d5db; padding:2px 4px; font-size:9pt;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .sheet .trunc { color:#b45309; font-size:9pt; margin-top:6px; }
-.slide-wrap { width:100%; max-width:1000px; margin:0 auto 16px; }
+.slide-wrap { width:1000px; margin:0 auto 16px; }
 .slide { position:relative; width:100%; background:#fff; overflow:hidden;
   box-shadow:0 1px 4px rgba(0,0,0,.18); }
 .slide .shp { position:absolute; overflow:hidden; }
-.slide .shp p { margin:0; }
+.slide .shp p { margin:0; width:100%; }
 .slide .shp table { border-collapse:collapse; width:100%; height:100%; }
 .slide .shp td { border:1px solid #9ca3af; padding:2px 4px; }
 .slide .shp img { max-width:100%; max-height:100%; }
+.slide .chart-placeholder { display:flex; align-items:center; justify-content:center;
+  width:100%; height:100%; color:#6b7280; font-size:10pt; background:#f8fafc;
+  border:1px dashed #cbd5e1; }
 .slide-label { font-size:11pt; color:#4b5563; margin:0 0 6px; font-weight:600; }
 .tip { max-width:1000px; margin:0 auto 12px; padding:8px 12px; border-radius:8px;
   background:#fffbeb; color:#b45309; font-size:10.5pt; }
@@ -130,95 +162,334 @@ def _html(title: str, body: str) -> str:
 
 # ---------------------------------------------------------------- DOCX
 
+def _docx_run_attr(run, name):
+    """??? run ??????????????????/?????"""
+    try:
+        value = getattr(run.font, name)
+        if value is not None:
+            return value
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        style = getattr(run, "style", None)
+        if style is not None:
+            return getattr(style.font, name)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _docx_run_html(run) -> str:
-    text = run.text or ""
-    if not text:
-        return ""
-    styles = []
-    if run.bold:
-        styles.append("font-weight:700")
-    if run.italic:
-        styles.append("font-style:italic")
-    if run.underline:
-        styles.append("text-decoration:underline")
-    size = _pt_size(run.font.size)
-    if size:
-        styles.append("font-size:" + size)
-    if run.font.name:
-        styles.append("font-family:%s" % escape(run.font.name))
-    color = _color(run.font.color.rgb) if run.font.color and run.font.color.type is not None else ""
-    if color:
-        styles.append("color:" + color)
-    style = ' style="%s"' % ";".join(styles) if styles else ""
-    return "<span%s>%s</span>" % (style, escape(text).replace("\n", "<br>"))
-
-
-def _docx_para_html(p, doc) -> str:
     from docx.oxml.ns import qn
 
-    # 图片 (一个段落可能有多张)
-    imgs = []
-    for blip in p._p.xpath(".//a:blip"):
-        rid = blip.get(qn("r:embed"))
-        if not rid:
+    text = run.text or ""
+    styles = []
+    try:
+        if _docx_run_attr(run, "bold"):
+            styles.append("font-weight:700")
+        if _docx_run_attr(run, "italic"):
+            styles.append("font-style:italic")
+        if _docx_run_attr(run, "underline"):
+            styles.append("text-decoration:underline")
+        if _docx_run_attr(run, "strike") or _docx_run_attr(run, "double_strike"):
+            styles.append("text-decoration:line-through")
+        if _docx_run_attr(run, "superscript"):
+            styles.append("vertical-align:super;font-size:75%")
+        if _docx_run_attr(run, "subscript"):
+            styles.append("vertical-align:sub;font-size:75%")
+        if _docx_run_attr(run, "all_caps"):
+            styles.append("text-transform:uppercase")
+        if _docx_run_attr(run, "small_caps"):
+            styles.append("font-variant:small-caps")
+        size = _pt_size(_docx_run_attr(run, "size"))
+        if size:
+            styles.append("font-size:" + size)
+        name = _docx_run_attr(run, "name")
+        if name:
+            styles.append("font-family:%s" % escape(name))
+        color_obj = _docx_run_attr(run, "color")
+        if color_obj is not None and getattr(color_obj, "type", None) is not None:
+            color = _color(color_obj.rgb)
+            if color:
+                styles.append("color:" + color)
+        highlight = _highlight_color(_docx_run_attr(run, "highlight_color"))
+        if highlight:
+            styles.append("background:" + highlight)
+        # ?????? rPr ????
+        try:
+            rpr = run._r.rPr
+            shd = rpr.find(qn("w:shd")) if rpr is not None else None
+            fill = shd.get(qn("w:fill")) if shd is not None else None
+            if fill and fill.lower() not in ("auto", "nil"):
+                styles.append("background:#" + fill.lstrip("#"))
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+    if not text:
+        return ""
+    style = ' style="%s"' % ";".join(styles) if styles else ""
+    text = (escape(text).replace("\u00ad", "")
+            .replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;").replace("\n", "<br>"))
+    return "<span%s>%s</span>" % (style, text)
+
+
+def _docx_page_style(doc) -> str:
+    """????????????????????"""
+    from docx.oxml.ns import qn
+
+    try:
+        sec = doc.sections[0]
+        page_w = sec.page_width.pt if sec.page_width else 595.28
+        page_h = sec.page_height.pt if sec.page_height else 841.89
+        top = sec.top_margin.pt if sec.top_margin else 72
+        right = sec.right_margin.pt if sec.right_margin else 72
+        bottom = sec.bottom_margin.pt if sec.bottom_margin else 72
+        left = sec.left_margin.pt if sec.left_margin else 72
+        try:
+            gutter = sec.gutter.pt if getattr(sec, "gutter", None) else 0
+            left += gutter
+        except Exception:  # noqa: BLE001
+            pass
+        styles = [
+            "width:%gpt" % page_w,
+            "min-height:%gpt" % page_h,
+            "padding:%gpt %gpt %gpt %gpt" % (top, right, bottom, left),
+        ]
+        cols = sec._sectPr.find(qn("w:cols")) if sec._sectPr is not None else None
+        if cols is not None:
+            try:
+                num = int(cols.get(qn("w:num")) or 1)
+                if num > 1:
+                    styles.append("column-count:%d" % num)
+                    space = cols.get(qn("w:space"))
+                    if space:
+                        styles.append("column-gap:%gpt" % (int(space) / 20))
+            except Exception:  # noqa: BLE001
+                pass
+        return ";".join(styles)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _docx_para_style(p) -> tuple[str, str]:
+    """返回 (class, style)，尽量保留 Word 的缩进/间距/分页设置。"""
+    classes: list[str] = []
+    styles: list[str] = []
+    try:
+        pf = p.paragraph_format
+        if pf.alignment is not None:
+            name = str(pf.alignment).split(".")[-1].lower()
+            if name in ("center", "right", "justify", "distribute"):
+                styles.append("text-align:%s" % ("justify" if name == "distribute" else name))
+        if pf.left_indent is not None:
+            styles.append("margin-left:%gpt" % pf.left_indent.pt)
+        if pf.right_indent is not None:
+            styles.append("margin-right:%gpt" % pf.right_indent.pt)
+        if pf.first_line_indent is not None:
+            styles.append("text-indent:%gpt" % pf.first_line_indent.pt)
+        if pf.space_before is not None:
+            styles.append("margin-top:%gpt" % pf.space_before.pt)
+        if pf.space_after is not None:
+            styles.append("margin-bottom:%gpt" % pf.space_after.pt)
+        if pf.line_spacing is not None:
+            try:
+                styles.append("line-height:%g" % float(pf.line_spacing))
+            except (TypeError, ValueError):
+                try:
+                    styles.append("line-height:%gpt" % pf.line_spacing.pt)
+                except Exception:  # noqa: BLE001
+                    pass
+        if pf.page_break_before:
+            classes.append("page-break-before")
+    except Exception:  # noqa: BLE001
+        pass
+    return " ".join(classes), ";".join(styles)
+
+
+def _docx_drawing_html(el, doc) -> str:
+    """提取 drawing/pict 中的图片和文本框，避免图片被排到段落末尾。"""
+    from docx.oxml.ns import qn
+    from docx.text.paragraph import Paragraph
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for blip in el.xpath(".//*[local-name()='blip']"):
+        rid = blip.get(qn("r:embed")) or blip.get(qn("r:link"))
+        if not rid or rid in seen:
             continue
+        seen.add(rid)
         try:
             part = doc.part.related_parts[rid]
             uri = _data_uri(part.blob)
         except Exception:  # noqa: BLE001
             uri = None
         if uri:
-            imgs.append('<img src="%s" alt="">' % uri)
+            out.append('<img src="%s" alt="">' % uri)
+    for img in el.xpath(".//*[local-name()='imagedata']"):
+        rid = img.get(qn("r:id"))
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        try:
+            part = doc.part.related_parts[rid]
+            uri = _data_uri(part.blob)
+        except Exception:  # noqa: BLE001
+            uri = None
+        if uri:
+            out.append('<img src="%s" alt="">' % uri)
+    for txbx in el.xpath(".//*[local-name()='txbxContent']"):
+        paras = []
+        for p_el in txbx.xpath("./*[local-name()='p']"):
+            paras.append(_docx_para_html(Paragraph(p_el, doc), doc))
+        if paras:
+            out.append('<div class="textbox">%s</div>' % "".join(paras))
+    return "".join(out)
 
-    runs = "".join(_docx_run_html(r) for r in p.runs)
-    if not runs and not imgs:
+
+def _docx_inline_html(el, p, doc) -> str:
+    """按 XML 顺序渲染段落内联内容（文字/图片/文本框/超链接等）。"""
+    from docx.oxml.ns import qn
+    from docx.text.run import Run
+
+    tag = el.tag
+    if tag == qn("w:pPr"):
+        return ""
+    if tag == qn("w:r"):
+        return _docx_run_html(Run(el, p))
+    if tag in (
+        qn("w:hyperlink"), qn("w:ins"), qn("w:smartTag"),
+        qn("w:sdtContent"), qn("w:fldSimple"), qn("w:dir"),
+        qn("w:customXml"),
+    ):
+        return "".join(_docx_inline_html(c, p, doc) for c in el.iterchildren())
+    if tag == qn("w:sdt"):
+        content = el.find(qn("w:sdtContent"))
+        return _docx_inline_html(content, p, doc) if content is not None else ""
+    if tag == qn("w:br"):
+        typ = el.get(qn("w:type"))
+        if typ == "page":
+            return '<span class="page-break"></span>'
+        return "<br>"
+    if tag == qn("w:cr"):
+        return "<br>"
+    if tag == qn("w:tab"):
+        return "&nbsp;&nbsp;&nbsp;&nbsp;"
+    if tag == qn("w:noBreakHyphen"):
+        return "-"
+    if tag == qn("w:softHyphen"):
+        return ""
+    if tag in (qn("w:drawing"), qn("w:pict"), qn("w:object")):
+        return _docx_drawing_html(el, doc)
+    if tag in (qn("w:del"), qn("w:delText"), qn("w:instrText")):
+        return ""
+    if tag == qn("w:t"):
+        return escape(el.text or "")
+    # 兜底：保留未知容器中的文字，避免 sdt/字段等内容整段丢失
+    text = "".join(el.itertext())
+    if text:
+        return escape(text)
+    return "".join(_docx_inline_html(c, p, doc) for c in el.iterchildren())
+
+
+def _docx_para_html(p, doc) -> str:
+    from docx.oxml.ns import qn
+
+    inline = "".join(_docx_inline_html(child, p, doc) for child in p._p.iterchildren())
+    if not inline.strip():
         return "<p>&nbsp;</p>"
 
-    align = ""
-    try:
-        if p.alignment is not None:
-            name = str(p.alignment).split(".")[-1].lower()
-            if name in ("center", "right", "justify", "distribute"):
-                align = "text-align:%s;" % ("justify" if name == "distribute" else name)
-    except Exception:  # noqa: BLE001
-        pass
-
-    style_name = ""
-    try:
-        style_name = (p.style.name or "") if p.style is not None else ""
-    except Exception:  # noqa: BLE001
-        pass
+    classes, styles = _docx_para_style(p)
     tag = "p"
-    if style_name.lower().startswith("heading"):
-        try:
-            level = int(style_name.split()[-1])
-        except (ValueError, IndexError):
-            level = 1
-        tag = "h%d" % max(1, min(level, 4))
-
-    return '<%s style="%s">%s%s</%s>' % (tag, align, runs, "".join(imgs), tag)
+    try:
+        name = (p.style.name or "") if p.style is not None else ""
+        m = re.match(r"(?:heading|标题)\s*(\d)", name, re.I)
+        if m:
+            tag = "h%d" % max(1, min(int(m.group(1)), 4))
+    except Exception:  # noqa: BLE001
+        pass
+    cls = (' class="%s"' % classes) if classes else ""
+    style = (' style="%s"' % styles) if styles else ""
+    return "<%s%s%s>%s</%s>" % (tag, cls, style, inline, tag)
 
 
 def _docx_table_html(table, doc) -> str:
+    from docx.oxml.ns import qn
+
     rows = []
     for row in table.rows:
         cells = []
+        seen: set[int] = set()
         for cell in row.cells:
+            tc = cell._tc
+            key = id(tc)
+            if key in seen:
+                continue
+            seen.add(key)
+            # 纵向合并的延续单元格不再重复输出
+            try:
+                vm = tc.tcPr.find(qn("w:vMerge")) if tc.tcPr is not None else None
+                if vm is not None and (vm.get(qn("w:val")) or "continue") == "continue":
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            attrs = []
+            try:
+                span = int(getattr(tc, "grid_span", 1) or 1)
+                if span > 1:
+                    attrs.append('colspan="%d"' % span)
+            except Exception:  # noqa: BLE001
+                pass
+            styles = []
+            try:
+                shd = tc.tcPr.find(qn("w:shd")) if tc.tcPr is not None else None
+                fill = shd.get(qn("w:fill")) if shd is not None else None
+                if fill and fill.lower() not in ("auto", "nil"):
+                    styles.append("background:#" + fill.lstrip("#"))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                if cell.vertical_alignment is not None:
+                    name = str(cell.vertical_alignment).split(".")[-1].lower()
+                    if name in ("center", "bottom"):
+                        styles.append("vertical-align:%s" % ("middle" if name == "center" else "bottom"))
+            except Exception:  # noqa: BLE001
+                pass
+            style = (' style="%s"' % ";".join(styles)) if styles else ""
+            a = (" " + " ".join(attrs)) if attrs else ""
             texts = []
             for p in cell.paragraphs:
                 texts.append(_docx_para_html(p, doc))
             for nested in cell.tables:
                 texts.append(_docx_table_html(nested, doc))
-            cells.append("<td>%s</td>" % "".join(texts))
+            cells.append("<td%s%s>%s</td>" % (a, style, "".join(texts)))
         rows.append("<tr>%s</tr>" % "".join(cells))
     return "<table>%s</table>" % "".join(rows)
 
 
-def _docx_html(path: str) -> str:
-    import docx
+def _docx_block_html(el, doc) -> str:
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
+
+    tag = el.tag
+    if tag == qn("w:p"):
+        return _docx_para_html(Paragraph(el, doc), doc)
+    if tag == qn("w:tbl"):
+        return _docx_table_html(Table(el, doc), doc)
+    if tag in (
+        qn("w:sdt"), qn("w:sdtContent"), qn("w:customXml"),
+        qn("w:ins"), qn("w:smartTag"), qn("w:dir"),
+    ):
+        return "".join(_docx_block_html(c, doc) for c in el.iterchildren())
+    # 未知容器里如果还有段落/表格，继续递归，避免内容整块丢失
+    if el.xpath(".//*[local-name()='p'] | .//*[local-name()='tbl']"):
+        return "".join(_docx_block_html(c, doc) for c in el.iterchildren())
+    return ""
+
+
+def _docx_html(path: str) -> str:
+    import docx
 
     try:
         doc = docx.Document(path)
@@ -227,18 +498,15 @@ def _docx_html(path: str) -> str:
 
     out = []
     for child in doc.element.body.iterchildren():
-        if child.tag == qn("w:p"):
-            out.append(_docx_para_html(Paragraph(child, doc), doc))
-        elif child.tag == qn("w:tbl"):
-            out.append(_docx_table_html(Table(child, doc), doc))
-    if not out:
+        out.append(_docx_block_html(child, doc))
+    if not "".join(out).strip():
         out.append('<p class="empty-tip">（文档内容为空）</p>')
     return _html("Word 预览", '<div class="doc">%s</div>' % "".join(out))
 
 
 # ---------------------------------------------------------------- XLSX
 
-def _cell_text(value) -> str:
+def _cell_text(value, number_format: str = "") -> str:
     if value is None:
         return ""
     if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
@@ -253,10 +521,23 @@ def _cell_text(value) -> str:
             return value.strftime("%H:%M:%S")
         except Exception:  # noqa: BLE001
             return str(value)
-    if isinstance(value, float):
-        if value == int(value) and abs(value) < 1e15:
-            return str(int(value))
-        return ("%g" % value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        fmt = (number_format or "").lower()
+        try:
+            if "%" in fmt:
+                return ("%g%%" % (float(value) * 100))
+            if "0.00" in fmt:
+                return ("%.2f" % float(value))
+            if "$" in fmt:
+                return ("$%g" % float(value))
+            if "¥" in fmt:
+                return ("¥%g" % float(value))
+        except Exception:  # noqa: BLE001
+            pass
+        if isinstance(value, float):
+            if value == int(value) and abs(value) < 1e15:
+                return str(int(value))
+            return ("%g" % value)
     return str(value)
 
 
@@ -347,7 +628,7 @@ def _xlsx_html(path: str) -> str:
                 if styles:
                     attrs.append('style="%s"' % ";".join(styles))
                 a = (" " + " ".join(attrs)) if attrs else ""
-                tds.append("<td%s>%s</td>" % (a, escape(_cell_text(cell.value))))
+                tds.append("<td%s>%s</td>" % (a, escape(_cell_text(cell.value, cell.number_format))))
             rows_html.append("<tr%s>%s</tr>" % (height, "".join(tds)))
 
         colgroup = "<colgroup>%s</colgroup>" % "".join(
@@ -373,25 +654,36 @@ def _pptx_run_html(run) -> str:
     if not text:
         return ""
     styles = []
-    if run.font.bold:
-        styles.append("font-weight:700")
-    if run.font.italic:
-        styles.append("font-style:italic")
-    size = _pt_size(run.font.size)
-    if size:
-        styles.append("font-size:" + size)
     try:
-        if run.font.color and run.font.color.type is not None:
-            c = _color(run.font.color.rgb)
-            if c:
-                styles.append("color:" + c)
+        if run.font.bold:
+            styles.append("font-weight:700")
+        if run.font.italic:
+            styles.append("font-style:italic")
+        if run.font.underline:
+            styles.append("text-decoration:underline")
+        size = _pt_size(run.font.size)
+        if size:
+            styles.append("font-size:" + size)
+        try:
+            if run.font.name:
+                styles.append("font-family:%s" % escape(run.font.name))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if run.font.color and run.font.color.type is not None:
+                c = _color(run.font.color.rgb)
+                if c:
+                    styles.append("color:" + c)
+        except Exception:  # noqa: BLE001
+            pass
     except Exception:  # noqa: BLE001
         pass
     style = ' style="%s"' % ";".join(styles) if styles else ""
-    return "<span%s>%s</span>" % (style, escape(text).replace("\n", "<br>"))
+    text = escape(text).replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;").replace("\n", "<br>")
+    return "<span%s>%s</span>" % (style, text)
 
 
-def _pptx_shape_html(shape, slide_w: int, slide_h: int) -> str:
+def _pptx_shape_html(shape, base_w: int, base_h: int) -> str:
     from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     def pct(v, total):
@@ -400,13 +692,25 @@ def _pptx_shape_html(shape, slide_w: int, slide_h: int) -> str:
         except Exception:  # noqa: BLE001
             return 0.0
 
-    left = pct(shape.left or 0, slide_w)
-    top = pct(shape.top or 0, slide_h)
-    width = pct(shape.width or 0, slide_w)
-    height = pct(shape.height or 0, slide_h)
+    left = pct(shape.left or 0, base_w)
+    top = pct(shape.top or 0, base_h)
+    width = pct(shape.width or 0, base_w)
+    height = pct(shape.height or 0, base_h)
     if width <= 0 or height <= 0:
         return ""
     box = "left:%s%%;top:%s%%;width:%s%%;height:%s%%;" % (left, top, width, height)
+
+    # 组合形状：子形状坐标相对于组合框
+    try:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            children = "".join(
+                _pptx_shape_html(ch, int(shape.width or base_w), int(shape.height or base_h))
+                for ch in shape.shapes
+            )
+            if children:
+                return '<div class="shp" style="%s">%s</div>' % (box, children)
+    except Exception:  # noqa: BLE001
+        pass
 
     try:
         if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
@@ -414,6 +718,30 @@ def _pptx_shape_html(shape, slide_w: int, slide_h: int) -> str:
             if uri:
                 return '<div class="shp" style="%s"><img src="%s" alt=""></div>' % (box, uri)
             return ""
+    except Exception:  # noqa: BLE001
+        pass
+
+    styles = [box]
+    try:
+        fill = shape.fill
+        if fill.type is not None and str(fill.type).endswith("SOLID"):
+            c = _color(fill.fore_color.rgb)
+            if c:
+                styles.append("background:%s" % c)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        line = shape.line
+        if line.color and line.color.type is not None:
+            c = _color(line.color.rgb)
+            if c:
+                styles.append("border:1px solid %s" % c)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rot = float(shape.rotation or 0)
+        if rot:
+            styles.append("transform:rotate(%gdeg)" % rot)
     except Exception:  # noqa: BLE001
         pass
 
@@ -427,7 +755,7 @@ def _pptx_shape_html(shape, slide_w: int, slide_h: int) -> str:
                     tds.append("<td>%s</td>" % escape(cell.text or ""))
                 rows.append("<tr>%s</tr>" % "".join(tds))
             inner.append("<table>%s</table>" % "".join(rows))
-        elif getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+        elif getattr(shape, "has_text_frame", False) and shape.text_frame:
             for p in shape.text_frame.paragraphs:
                 align = ""
                 try:
@@ -440,12 +768,14 @@ def _pptx_shape_html(shape, slide_w: int, slide_h: int) -> str:
                 runs = "".join(_pptx_run_html(r) for r in p.runs)
                 if runs:
                     inner.append('<p style="%s">%s</p>' % (align, runs))
+            if not inner and (shape.text or "").strip():
+                inner.append("<p>%s</p>" % escape(shape.text))
     except Exception:  # noqa: BLE001
         pass
 
     if not inner:
         return ""
-    return '<div class="shp" style="%s">%s</div>' % (box, "".join(inner))
+    return '<div class="shp" style="%s">%s</div>' % (";".join(styles), "".join(inner))
 
 
 def _pptx_html(path: str) -> str:

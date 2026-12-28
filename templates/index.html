@@ -109,6 +109,12 @@
     @media (max-width: 820px) { .pv-box { height:56vh; } }
     .pv-img { display:block; max-width:100%; margin:auto; }
     .pv-frame { width:100%; flex:1 1 auto; border:0; background:#fff; min-height:300px; }
+    .pv-office-scroll { flex:1 1 auto; width:100%; overflow:auto; padding:10px; background:#f3f4f6; }
+    .pv-office-stage { position:relative; min-width:100%; min-height:100%; }
+    .pv-office-frame { position:absolute; left:0; top:0; width:100%; height:100%; border:0;
+      background:#fff; transform-origin:top left; }
+    .pv-office-note { flex:0 0 auto; padding:5px 10px; background:#fffbeb; color:#92400e;
+      font-size:11px; line-height:1.4; }
     .pv-text {
       margin:0; padding:12px; font-size:12px; line-height:1.5; white-space:pre-wrap;
       word-break:break-all; color:#374151; overflow:auto;
@@ -799,11 +805,18 @@
     }
     function applyZoom() {
       const pages = pvBox.querySelector('.pv-pages');
-      if (!pages) return;
-      pages.style.zoom = String(pvCurrentScale());
+      const officeFrame = pvBox.querySelector('.pv-office-frame');
+      if (officeFrame) {
+        officeFrame.style.transform = 'scale(' + pvCurrentScale() + ')';
+      } else if (pages) {
+        pages.style.zoom = String(pvCurrentScale());
+      } else {
+        return;
+      }
       updateZoomUI();
     }
     function fitPreviewPages() {
+      if (pvBox.querySelector('.pv-office-frame')) { fitOfficeFrame(); return; }
       const pages = pvBox.querySelector('.pv-pages');
       if (!pages) return;
       const imgs = Array.from(pages.querySelectorAll('.pv-page-img'));
@@ -839,7 +852,7 @@
     pvZoomFit.addEventListener('click', () => setPreviewZoom('fit'));
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => {
-        if (pvZoomMode !== 'fit' || !pvBox.querySelector('.pv-pages')) return;
+        if (pvZoomMode !== 'fit' || (!pvBox.querySelector('.pv-pages') && !pvBox.querySelector('.pv-office-frame'))) return;
         clearTimeout(pvFitTimer);
         pvFitTimer = setTimeout(fitPreviewPages, 80);
       }).observe(pvBox);
@@ -866,6 +879,58 @@
       link.textContent = '若上方空白(部分手机浏览器),点此新标签查看';
       pvBox.appendChild(link);
     }
+    function fitOfficeFrame() {
+      const frame = pvBox.querySelector('.pv-office-frame');
+      const stage = pvBox.querySelector('.pv-office-stage');
+      const scroll = pvBox.querySelector('.pv-office-scroll');
+      if (!frame || !stage || !scroll) return;
+      let width = 0, height = 0;
+      try {
+        const doc = frame.contentDocument;
+        width = Math.max(doc.documentElement.scrollWidth, doc.body ? doc.body.scrollWidth : 0);
+        height = Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0);
+      } catch (e) {
+        pvFitScale = 1;
+        stage.style.width = '100%';
+        stage.style.height = '100%';
+        frame.style.width = '100%';
+        frame.style.height = '100%';
+        applyZoom();
+        return;
+      }
+      if (!width || !height) return;
+      const fitW = Math.max(scroll.clientWidth - 20, 100) / width;
+      const fitH = Math.max(scroll.clientHeight - 20, 100) / height;
+      pvFitScale = Math.max(0.1, Math.min(fitW, fitH));
+      stage.style.width = Math.ceil(width * pvFitScale) + 'px';
+      stage.style.height = Math.ceil(height * pvFitScale) + 'px';
+      frame.style.width = width + 'px';
+      frame.style.height = height + 'px';
+      applyZoom();
+    }
+    function showOfficeFrame(src) {
+      const scroll = document.createElement('div');
+      scroll.className = 'pv-office-scroll';
+      const stage = document.createElement('div');
+      stage.className = 'pv-office-stage';
+      const frame = document.createElement('iframe');
+      frame.className = 'pv-office-frame';
+      frame.title = 'Office 文档预览';
+      frame.onload = () => requestAnimationFrame(fitOfficeFrame);
+      frame.src = src;
+      stage.appendChild(frame);
+      scroll.appendChild(stage);
+      pvBox.appendChild(scroll);
+      const note = document.createElement('div');
+      note.className = 'pv-office-note';
+      note.textContent = '提示：Office 预览为网页近似排版，实际打印效果以本机 Office/WPS 为准。';
+      pvBox.appendChild(note);
+      pvZoomMode = 'fit';
+      pvFitScale = 1;
+      pvZoomBar.style.display = 'flex';
+      updateZoomUI();
+    }
+
     // 服务端把排版后的 PDF 逐页渲染成 PNG 返回, 用 <img> 展示 (全平台兼容,
     // 解决 iOS Safari / 部分安卓浏览器 iframe 内嵌 PDF 显示空白的问题)
     function showPages(pages, pageCount) {
@@ -1055,7 +1120,7 @@
           if (seq !== previewSeq) return;
           previewUrl = URL.createObjectURL(blob);
           pvEmpty.textContent = file.name + ' · 文档预览';
-          showFrame(previewUrl);
+          showOfficeFrame(previewUrl);
         } catch (e) {
           if (seq !== previewSeq) return;
           pvEmpty.textContent = '该文档无法预览，可直接打印';
