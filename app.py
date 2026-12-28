@@ -564,8 +564,21 @@ def _read_image_layout(form) -> dict:
     }
 
 
+def _ensure_upload_dir() -> None:
+    """确保上传临时目录存在。
+
+    服务是常驻进程, 只在启动时建过 %TEMP%\\winshere_printer;
+    系统临时清理工具 / 用户可能随时把它删掉, 所以每次写入前再确认一次。
+    """
+    try:
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+    except OSError:
+        pass
+
+
 def _write_upload(storage, dst: str, tries: int = 3) -> None:
     """落盘上传文件; 被杀软 / 索引服务短暂占用时自动重试。"""
+    _ensure_upload_dir()
     last: OSError | None = None
     for i in range(tries):
         try:
@@ -591,15 +604,15 @@ def _read_file_bytes(path: str, tries: int = 3) -> bytes:
 
 
 def _save_uploads(files, names) -> tuple[list[str], list[str]]:
-    """按原始文件名自然排序后落盘到临时目录, 返回 (本地路径, 文件名) 列表。
+    """Save uploads in the exact order submitted by the browser.
 
-    临时文件名带 UUID, 不能直接用于排序, 所以先按用户看到的文件名排好。
+    The frontend submits files in the user's drag-reordered list order.
+    Keep that order here, otherwise image layout would be re-sorted by
+    filename and would no longer match the on-page preview.
     """
-    # 用浏览器里的原始文件名排序 (secure_filename 会去掉中文, 不能用于排序)
-    pairs = sorted(zip(files, names), key=lambda p: printing.natural_key(p[0].filename or p[1]))
     saved: list[str] = []
     ordered: list[str] = []
-    for f, name in pairs:
+    for f, name in zip(files, names):
         p = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}_{name}")
         _write_upload(f, p)
         saved.append(p)
@@ -622,6 +635,7 @@ def api_print():
         return jsonify(ok=False, error="未选择文件"), 400
 
     names = [secure_filename(f.filename) or "upload" for f in files]
+    _ensure_upload_dir()
     for name in names:
         if not printing.is_allowed(name):
             return jsonify(
@@ -696,6 +710,7 @@ def api_preview():
         return jsonify(ok=False, error="未选择文件"), 400
 
     names = [secure_filename(f.filename) or "upload" for f in files]
+    _ensure_upload_dir()
 
     if all(_is_image_name(n) for n in names):
         opts = _read_options(request.form)

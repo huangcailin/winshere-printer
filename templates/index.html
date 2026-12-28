@@ -49,7 +49,14 @@
     /* 已选文件列表 (可逐个移除) */
     .file-list { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
     .file-item { display:flex; align-items:center; gap:10px; padding:6px 8px;
-      border:1px solid #e5e7eb; border-radius:10px; background:#fff; }
+      border:1px solid #e5e7eb; border-radius:10px; background:#fff;
+      cursor:grab; user-select:none; }
+    .file-item.dragging { opacity:.45; border-color:var(--brand); background:#eef2ff; }
+    .file-item.drop-before { box-shadow:0 -2px 0 0 var(--brand); }
+    .file-item.drop-after { box-shadow:0 2px 0 0 var(--brand); }
+    .file-item .grip { flex:0 0 18px; width:18px; text-align:center; color:#9ca3af;
+      font-size:15px; line-height:1; cursor:grab; }
+    .file-item:active { cursor:grabbing; }
     .file-item .thumb { flex:0 0 38px; width:38px; height:38px; border-radius:8px;
       overflow:hidden; background:#f3f4f6; display:flex; align-items:center;
       justify-content:center; font-size:10px; font-weight:700; color:#6b7280; }
@@ -192,7 +199,7 @@
               <span id="fileTotal"></span>
               <button type="button" id="btnClearFiles">清空全部</button>
             </div>
-            <div class="tips">支持: {{ allowed | join(' / ') }}（单次 ≤ 500MB）<br>图片可多选，自动按页面排版拼版打印；多选后点每项右侧 <b>×</b> 可单独移除<br>Office 文档（docx / xlsx / pptx）可在线预览；旧版 doc / xls / ppt 建议另存为新版</div>
+            <div class="tips">支持: {{ allowed | join(' / ') }}（单次 ≤ 500MB）<br>图片可多选，拖动列表可调整打印顺序；点每项右侧 <b>×</b> 可单独移除<br>Office 文档（docx / xlsx / pptx）可在线预览；旧版 doc / xls / ppt 建议另存为新版</div>
 
             <div class="pv-head">
               <span>👁️ 打印预览</span>
@@ -531,7 +538,7 @@
     function showName() {
       if (!picked.length) { fileName.textContent = '尚未选择文件'; return; }
       if (picked.length === 1) { fileName.textContent = '已选择: ' + picked[0].name; return; }
-      fileName.textContent = '已选择 ' + picked.length + ' 个文件 · 点每项右侧 × 可单独移除';
+      fileName.textContent = '已选择 ' + picked.length + ' 个文件 · 拖动可调整顺序，点 × 可单独移除';
     }
     function syncImgLayout() {
       if (!imgLayout) return;
@@ -553,13 +560,21 @@
         const ext = (f.name.split('.').pop() || '').toLowerCase();
         const row = document.createElement('div');
         row.className = 'file-item';
+        row.draggable = true;
+        row.dataset.index = String(i);
+        row.title = '拖动调整顺序';
+        const grip = document.createElement('span');
+        grip.className = 'grip';
+        grip.textContent = '⠿';
+        grip.title = '拖动调整顺序';
+        grip.setAttribute('aria-hidden', 'true');
         const thumb = document.createElement('div');
         thumb.className = 'thumb';
         if (IMG_EXTS.includes(ext)) {
           const u = URL.createObjectURL(f);
           thumbUrls.push(u);
           const im = document.createElement('img');
-          im.src = u; im.alt = '';
+          im.src = u; im.alt = ''; im.draggable = false;
           thumb.appendChild(im);
         } else {
           thumb.textContent = (ext || '?').toUpperCase().slice(0, 4);
@@ -579,7 +594,8 @@
           ev.preventDefault(); ev.stopPropagation();
           setPicked(picked.filter((_, k) => k !== i));
         });
-        row.append(thumb, meta, del);
+        del.draggable = false;
+        row.append(grip, thumb, meta, del);
         fileList.appendChild(row);
       });
       const total = picked.reduce((s, f) => s + f.size, 0);
@@ -590,6 +606,58 @@
       fileTotal.style.color = over ? 'var(--err)' : '';
       if (over) fileTotal.textContent += '（超过 500MB 上限）';
     }
+    // Drag-to-reorder: upload and preview both follow the final picked order.
+    let dragIndex = -1;
+    function clearDropHints() {
+      fileList.querySelectorAll('.drop-before,.drop-after')
+        .forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    }
+    function clearDragState() {
+      clearDropHints();
+      fileList.querySelectorAll('.dragging')
+        .forEach(el => el.classList.remove('dragging'));
+    }
+    fileList.addEventListener('dragstart', ev => {
+      const row = ev.target.closest('.file-item');
+      if (!row || ev.target.closest('button')) { dragIndex = -1; ev.preventDefault(); return; }
+      dragIndex = Number(row.dataset.index);
+      if (!Number.isInteger(dragIndex) || !ev.dataTransfer) { dragIndex = -1; return; }
+      row.classList.add('dragging');
+      ev.dataTransfer.effectAllowed = 'move';
+      try { ev.dataTransfer.setData('text/plain', String(dragIndex)); } catch (e) { /* legacy browsers */ }
+    });
+    fileList.addEventListener('dragover', ev => {
+      if (dragIndex < 0) return;
+      const row = ev.target.closest('.file-item');
+      if (!row) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'move';
+      clearDropHints();
+      const rect = row.getBoundingClientRect();
+      const after = ev.clientY > rect.top + rect.height / 2;
+      row.classList.add(after ? 'drop-after' : 'drop-before');
+    });
+    fileList.addEventListener('drop', ev => {
+      if (dragIndex < 0) return;
+      const row = ev.target.closest('.file-item');
+      if (!row) return;
+      ev.preventDefault();
+      const rect = row.getBoundingClientRect();
+      const from = dragIndex;
+      let target = Number(row.dataset.index) + (ev.clientY > rect.top + rect.height / 2 ? 1 : 0);
+      dragIndex = -1;
+      clearDragState();
+      if (!Number.isInteger(target)) return;
+      const next = picked.slice();
+      const [moved] = next.splice(from, 1);
+      if (from < target) target -= 1;
+      next.splice(target, 0, moved);
+      if (target !== from) setPicked(next);
+    });
+    fileList.addEventListener('dragend', () => {
+      dragIndex = -1;
+      clearDragState();
+    });
     function setPicked(next) {
       picked = next;
       syncInputFiles();
