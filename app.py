@@ -815,7 +815,7 @@ def api_preview():
 # ---------------------------------------------------------------------------
 
 def _cleanup_scan_tasks() -> None:
-    """清理超过 TTL 的扫描任务与其临时文件。"""
+    """清理超过 TTL 的扫描任务与其临时文件 (含服务重启后的孤儿目录)。"""
     now = time.time()
     with scan_lock:
         expired = [
@@ -823,18 +823,37 @@ def _cleanup_scan_tasks() -> None:
             if now - t.get("created", 0) > SCAN_TASK_TTL
         ]
         for tid in expired:
-            task = scan_tasks.pop(tid, None)
+            scan_tasks.pop(tid, None)
+        active = set(scan_tasks)
     for tid in expired:
         d = os.path.join(SCAN_DIR, tid)
         try:
             shutil.rmtree(d, ignore_errors=True)
         except Exception:  # noqa: BLE001
             pass
+    # 服务重启后内存任务丢失, 磁盘上可能残留孤儿目录: 按目录修改时间清理
+    try:
+        for name in os.listdir(SCAN_DIR):
+            d = os.path.join(SCAN_DIR, name)
+            if name in active or not os.path.isdir(d):
+                continue
+            try:
+                if now - os.path.getmtime(d) > SCAN_TASK_TTL:
+                    shutil.rmtree(d, ignore_errors=True)
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 def _run_scan(task_id: str, out_dir: str, scanner: str, dpi: int,
-              mode: str, fmt: str) -> None:
-    """后台线程: 执行一次 WIA 扫描, 更新任务状态。"""
+              mode: str, fmt: str, export_dir: str = "") -> None:
+    """后台线程: 执行一次 WIA 扫描, 更新任务状态。
+
+    勾选「自动导出」时 (export_dir 非空): 扫描结果直接导出到指定目录,
+    不保留临时文件; 任务里的 file 指向导出目录中的文件, 仍可下载/预览。
+    未勾选时: 保留临时文件供下载。
+    """
     try:
         path = scanning.scan_page(scanner, out_dir, dpi=dpi, mode=mode, fmt=fmt)
     except scanning.ScanError as exc:
@@ -854,27 +873,39 @@ def _run_scan(task_id: str, out_dir: str, scanner: str, dpi: int,
 
     ext = os.path.splitext(path)[1].lower()
     export_info = {"enabled": False, "path": "", "ok": False, "error": ""}
-    cfg = _load_scan_export_config()
-    if cfg["enabled"] and cfg["path"]:
-        export_info["enabled"] = True
-        export_info["path"] = cfg["path"]
+
+    if export_dir:
+        # 勾选「自动导出」: 直接导出到指定目录, 随后删除临时文件
         try:
             stamp = time.strftime("%Y%m%d_%H%M%S")
             filename = f"scan_{stamp}_{task_id[:8]}{ext}"
-            dst = _export_scan_file(path, cfg["path"], filename)
-            export_info["ok"] = True
-            export_info["file"] = dst
+            dst = _export_scan_file(path, export_dir, filename)
+            export_info.update(enabled=True, path=export_dir, ok=True, file=dst)
+            final_file = dst
         except Exception as exc:  # noqa: BLE001
-            export_info["ok"] = False
-            export_info["error"] = str(exc)
+            _remove_files([path])
+            shutil.rmtree(out_dir, ignore_errors=True)
+            with scan_lock:
+                task = scan_tasks.get(task_id)
+                if task:
+                    task["state"] = "error"
+                    task["error"] = f"导出失败: {exc}"
+            return
+        # 不保留临时文件
+        _remove_files([path])
+        shutil.rmtree(out_dir, ignore_errors=True)
+    else:
+        # 未勾选「自动导出」: 保留临时文件供下载
+        final_file = path
 
     with scan_lock:
         task = scan_tasks.get(task_id)
         if task:
             task["state"] = "done"
-            task["file"] = path
+            task["file"] = final_file
             task["mime"] = SCAN_MIME.get(ext, "application/octet-stream")
             task["export"] = export_info
+            task["direct_export"] = bool(export_dir)
 
 
 @app.route("/api/scan", methods=["POST"])
@@ -898,6 +929,12 @@ def api_scan():
     if fmt not in ("png", "jpg", "pdf", "bmp"):
         fmt = "png"
 
+    # 勾选「自动导出」时: 扫描结果直接导出到指定目录, 不保留临时文件
+    export_dir = ""
+    cfg = _load_scan_export_config()
+    if cfg["enabled"] and cfg["path"]:
+        export_dir = _normalize_export_path(cfg["path"])
+
     _cleanup_scan_tasks()
     task_id = uuid.uuid4().hex
     out_dir = os.path.join(SCAN_DIR, task_id)
@@ -911,7 +948,7 @@ def api_scan():
 
     threading.Thread(
         target=_run_scan,
-        args=(task_id, out_dir, scanner, dpi, mode, fmt),
+        args=(task_id, out_dir, scanner, dpi, mode, fmt, export_dir),
         daemon=True,
     ).start()
     return jsonify(ok=True, task_id=task_id)
@@ -932,6 +969,7 @@ def api_scan_status(task_id: str):
         mime=task["mime"],
         created=task["created"],
         export=task.get("export"),
+        direct_export=task.get("direct_export", False),
     )
 
 

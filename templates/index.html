@@ -410,6 +410,7 @@
           <div class="hint">DCP-1608 为平板扫描（无自动进纸器）:每次扫一页, 可连续扫多页后合并为一个 PDF。</div>
           <div class="export-box">
             <label class="chk"><input type="checkbox" id="scanExportEnabled"> 扫描完成后自动导出到指定目录</label>
+            <div class="hint">勾选后扫描结果直接放入导出目录、不保留临时文件，但仍可下载；不勾选时保留临时文件供下载。</div>
             <div class="row" style="margin-top:10px">
               <div>
                 <input type="text" id="scanExportPath" placeholder="如 D:\scans 或 \\192.168.1.10\share\scans">
@@ -1263,12 +1264,17 @@
               scanItems.push({ taskId, ext });
               renderScanPages();
               scanBtn.disabled = false;
-              let msg = '✅ 第 ' + scanItems.length + ' 页扫描完成';
-              if (j.export && j.export.enabled) {
-                if (j.export.ok) {
-                  msg += '\n📁 已导出: ' + (j.export.file || j.export.path);
-                } else {
-                  msg += '\n⚠️ 导出失败: ' + (j.export.error || '未知错误');
+              let msg;
+              if (j.direct_export) {
+                msg = '✅ 扫描完成，已直接导出: ' + ((j.export && j.export.file) || '');
+              } else {
+                msg = '✅ 第 ' + scanItems.length + ' 页扫描完成';
+                if (j.export && j.export.enabled) {
+                  if (j.export.ok) {
+                    msg += '\n📁 已导出: ' + (j.export.file || j.export.path);
+                  } else {
+                    msg += '\n⚠️ 导出失败: ' + (j.export.error || '未知错误');
+                  }
                 }
               }
               scanSetStatus('ok', msg);

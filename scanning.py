@@ -124,15 +124,19 @@ def _set_prop(item, prop_id: str, value) -> bool:
         return False
 
 
-def _convert(bmp_path: str, out_dir: str, fmt: str, dpi: int) -> str:
-    """把扫描得到的 BMP 转成目标格式; 无 Pillow 时回退返回 BMP。"""
+def _convert(bmp_path: str, out_dir: str, fmt: str, dpi: int,
+             name_prefix: str = "scan") -> str:
+    """把扫描得到的 BMP 转成目标格式; 无 Pillow 时回退返回 BMP。
+
+    转换成功后删除中间 BMP, 避免在导出目录留下临时文件。
+    """
     if fmt in ("png", "jpg", "pdf"):
         try:
             from PIL import Image  # type: ignore
         except Exception:  # noqa: BLE001
             Image = None  # type: ignore
         if Image is not None:
-            out = os.path.join(out_dir, "scan." + fmt)
+            out = os.path.join(out_dir, name_prefix + "." + fmt)
             with Image.open(bmp_path) as im:
                 if fmt == "pdf":
                     im.convert("RGB").save(out, "PDF", resolution=float(dpi))
@@ -140,6 +144,10 @@ def _convert(bmp_path: str, out_dir: str, fmt: str, dpi: int) -> str:
                     im.convert("RGB").save(out, "JPEG", quality=90)
                 else:
                     im.save(out, "PNG")
+            try:
+                os.remove(bmp_path)
+            except OSError:
+                pass
             return out
     return bmp_path
 
@@ -152,6 +160,7 @@ def scan_page(
     fmt: str = "png",
     brightness: int = 0,
     contrast: int = 0,
+    name_prefix: str = "scan",
 ) -> str:
     """执行一次平板扫描, 返回生成的图片文件路径。失败抛 ScanError。
 
@@ -197,13 +206,13 @@ def scan_page(
             except Exception as exc:  # noqa: BLE001
                 raise ScanError(f"扫描失败: {exc}") from exc
 
-        bmp_path = os.path.join(out_dir, "scan.bmp")
+        bmp_path = os.path.join(out_dir, name_prefix + ".bmp")
         try:
             image.SaveFile(bmp_path)
         except Exception as exc:  # noqa: BLE001
             raise ScanError(f"保存扫描图像失败: {exc}") from exc
 
-        return _convert(bmp_path, out_dir, fmt, dpi)
+        return _convert(bmp_path, out_dir, fmt, dpi, name_prefix=name_prefix)
     finally:
         pythoncom.CoUninitialize()
 
