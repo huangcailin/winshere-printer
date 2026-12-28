@@ -511,6 +511,12 @@ def _read_options(form) -> dict:
     pages = form.get("pages", "").strip().replace(" ", "")
     if not re.fullmatch(r"[0-9,\-]*", pages):
         pages = ""
+    # 页边距(毫米), 0-50, 用于 PDF 规范化时收缩内容
+    try:
+        margin_mm = float(form.get("margin_mm", "0"))
+    except (TypeError, ValueError):
+        margin_mm = 0.0
+    margin_mm = max(0.0, min(margin_mm, 50.0))
     return {
         "printer": form.get("printer") or None,
         "copies": copies,
@@ -520,6 +526,7 @@ def _read_options(form) -> dict:
         "scale_percent": scale_percent,
         "paper": paper,
         "pages": pages,
+        "margin_mm": margin_mm,
         "auto_rotate": form.get("auto_rotate", "true").lower() in TRUTHY,
         "auto_center": form.get("auto_center", "true").lower() in TRUTHY,
     }
@@ -788,6 +795,7 @@ def api_preview():
             scale_mode=opts["scale_mode"],
             scale_percent=opts["scale_percent"],
             pages=opts["pages"],
+            margin_mm=opts["margin_mm"],
         )
         with open(dst, "rb") as fh:
             data = fh.read()

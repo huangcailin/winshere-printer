@@ -447,17 +447,24 @@ def normalize_pdf(
     scale_mode: str = "percent",
     scale_percent: int = 100,
     pages: str = "",
+    margin_mm: float = 0.0,
 ) -> None:
     """把 PDF 每页重排到指定纸张上, 应用自动旋转/自动居中/缩放/页码, 输出到 dst。
 
     scale_mode: "percent"=按百分比 / "fit"=缩放铺满 / "shrink"=过大才缩小。
     scale_percent: 当 scale_mode="percent" 时使用的百分比 (100=实际大小)。
     pages: 页码范围(如 "1-5,8"), 为空表示全部; 输出仅含所选页。
+    margin_mm: 页边距(毫米), 内容整体收缩到 (纸张 - 2*边距) 的可打印区内。
     生成的每页尺寸都精确等于纸张大小, 内容已按设置摆放; 之后用 SumatraPDF
     以 noscale 1:1 打印即可, 不会再被二次旋转或缩放。
     """
     pw, ph = PAPER_POINTS.get(paper, PAPER_POINTS["A4"])
     pct = clamp_scale(scale_percent) / 100.0
+    # 页边距转点(1mm = 72/25.4pt); 可用区过小则忽略边距, 避免除零/负数
+    m = max(0.0, min(float(margin_mm), 50.0)) / 25.4 * 72.0
+    aw, ah = pw - 2.0 * m, ph - 2.0 * m
+    if aw < 10 or ah < 10:
+        m, aw, ah = 0.0, pw, ph
     reader = PdfReader(src)
     writer = PdfWriter()
     indices = _parse_pages(pages, len(reader.pages))
@@ -480,17 +487,18 @@ def normalize_pdf(
         if ew <= 0 or eh <= 0:
             scale = pct
         elif scale_mode == "fit":
-            scale = min(pw / ew, ph / eh)
+            scale = min(aw / ew, ah / eh)
         elif scale_mode == "shrink":
-            scale = min(1.0, pw / ew, ph / eh)
+            scale = min(1.0, aw / ew, ah / eh)
         else:  # percent
             scale = pct
         sew, seh = ew * scale, eh * scale
 
         if auto_center:
-            tx, ty = (pw - sew) / 2.0, (ph - seh) / 2.0
+            tx = m + (aw - sew) / 2.0
+            ty = m + (ah - seh) / 2.0
         else:
-            tx, ty = 0.0, ph - seh  # 不居中则左上对齐
+            tx, ty = m, ph - m - seh  # 不居中则左上对齐(留边距)
 
         op = Transformation().translate(-left, -bottom)
         if rotate:
@@ -557,6 +565,7 @@ def print_file(
     pages: str = "",
     auto_rotate: bool = True,
     auto_center: bool = True,
+    margin_mm: float = 0.0,
     orientation: str = "",
     preformatted: bool = False,
 ) -> str:
@@ -609,6 +618,7 @@ def print_file(
                     path, normalized, paper=paper,
                     auto_rotate=auto_rotate, auto_center=auto_center,
                     scale_mode=scale_mode, scale_percent=scale_percent, pages=pages,
+                    margin_mm=margin_mm,
                 )
                 print_path = normalized
                 print_scale = "noscale"  # 几何已烘焙, 不再缩放

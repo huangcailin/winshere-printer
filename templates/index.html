@@ -336,6 +336,12 @@
               </div>
 
               <div>
+                <label>页边距（mm）</label>
+                <input type="number" name="margin_mm" id="margin_mm" value="0" min="0" max="50" step="1">
+                <div class="hint">PDF 精确生效（内容收缩到纸张内该边距处）；图片排版请用下方独立页边距；Office/文本打印由关联程序控制，此项不生效</div>
+              </div>
+
+              <div>
                 <label class="chk"><input type="checkbox" name="auto_rotate" id="auto_rotate" checked> 自动旋转（横向页自动转正）</label>
               </div>
               <div>
@@ -938,7 +944,7 @@
       clearTimeout(previewTimer);
       previewTimer = setTimeout(renderPreview, 350);
     }
-    ['paper', 'pages', 'auto_rotate', 'auto_center'].forEach(id => {
+    ['paper', 'pages', 'auto_rotate', 'auto_center', 'margin_mm'].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('change', schedulePreview);
